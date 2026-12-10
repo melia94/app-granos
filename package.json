@@ -1,0 +1,26 @@
+{
+  "name": "app-granos",
+  "version": "1.0.0",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/melia94/app-granos.git"
+  },
+  "bugs": {
+    "url": "https://github.com/melia94/app-granos/issues"
+  },
+  "homepage": "https://github.com/melia94/app-granos#readme",
+  "dependencies": {
+    "decimal.js": "^10.6.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "private": true,
+  "type": "module"
+}
