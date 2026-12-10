@@ -3,7 +3,7 @@
  * Mercadería base: 30.000 kg entregados, tipo de cambio 1.000 ARS/USD.
  */
 import { describe, expect, it } from "vitest";
-import { calcular, comparar, ErrorDeConfiguracion, reduccionFisicaHumedad, TABLA_MERMA_MAIZ_CAC } from "./index";
+import { calcular, comparar, ErrorDeConfiguracion, reduccionFisicaHumedad, TABLA_MERMA_MAIZ_CAC, TABLA_MERMA_SOJA, TABLA_MERMA_TRIGO } from "./index";
 import type { Condicion, Mercaderia, Regla } from "./index";
 
 const merc = (extra: Partial<Mercaderia> = {}): Mercaderia => ({
@@ -411,5 +411,20 @@ describe("tabla oficial de merma de maíz (CAC)", () => {
   });
   it("fuera de la tabla (25,1 %) queda pendiente", () => {
     expect(calcular(merc({ cultivo: "maíz", humedadDestino: 25.1 }), cond([regla])).completo).toBe(false);
+  });
+});
+
+describe("tablas de soja y trigo", () => {
+  it("soja 15 % → 2,30 % + 0,25 % = 2,55 % × 30.000 = 765 kg", () => {
+    const r = calcular(merc({ humedadDestino: 15 }), cond([{ id: "mh", concepto: "Merma", estado: "confirmado", ...TABLA_MERMA_SOJA }]));
+    expect(linea(r, "mh").kg).toBe(765);
+  });
+  it("soja 13,5 %: sin merma", () => {
+    const r = calcular(merc({ humedadDestino: 13.5 }), cond([{ id: "mh", concepto: "Merma", estado: "confirmado", ...TABLA_MERMA_SOJA }]));
+    expect(linea(r, "mh").kg).toBe(0);
+  });
+  it("trigo 15 % → 1,73 % + 0,10 % = 1,83 % × 30.000 = 549 kg", () => {
+    const r = calcular(merc({ cultivo: "trigo", humedadDestino: 15 }), cond([{ id: "mh", concepto: "Merma", estado: "confirmado", ...TABLA_MERMA_TRIGO }]));
+    expect(linea(r, "mh").kg).toBe(549);
   });
 });

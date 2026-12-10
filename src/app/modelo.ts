@@ -2,7 +2,11 @@
  * Estado de la pantalla y su traducción a los tipos del motor.
  * Los campos numéricos se guardan como texto para aceptar "13,5" y campos vacíos.
  */
-import { TABLA_MERMA_MAIZ_CAC } from "../engine";
+import { TABLA_MERMA_MAIZ_CAC, TABLA_MERMA_SOJA, TABLA_MERMA_TRIGO } from "../engine";
+
+/** Tablas oficiales de merma por secado disponibles, por cultivo. */
+export const TABLAS_MERMA = { soja: TABLA_MERMA_SOJA, "maíz": TABLA_MERMA_MAIZ_CAC, trigo: TABLA_MERMA_TRIGO } as const;
+export const tablaDe = (cultivo: string) => (TABLAS_MERMA as Record<string, (typeof TABLAS_MERMA)[keyof typeof TABLAS_MERMA]>)[cultivo];
 import type { BaseKg, BaseValor, Condicion, EtapaMerma, Mercaderia, Moneda, Regla, UnidadCargo, UnidadPeso } from "../engine";
 
 export type Clase = "porcentaje" | "monto" | "secada" | "merma";
@@ -150,8 +154,9 @@ export function aRegla(g: GastoUI): Regla {
 }
 
 export function reglaMermaComun(m: MercaderiaUI): Regla | null {
-  if (m.mermaModo === "tabla_cac" && m.cultivo === "maíz") {
-    return { id: ID_MERMA_COMUN, concepto: "Merma por humedad (común a todos)", estado: "confirmado", ...TABLA_MERMA_MAIZ_CAC };
+  const tabla = tablaDe(m.cultivo);
+  if (m.mermaModo === "tabla_cac" && tabla) {
+    return { id: ID_MERMA_COMUN, concepto: "Merma por humedad (común a todos)", estado: "confirmado", ...tabla };
   }
   if (m.mermaModo === "formula") {
     return {
@@ -226,7 +231,7 @@ export function ejemplo(): Estado {
       camiones: "1",
       tc: "1000",
       fecha: new Date().toISOString().slice(0, 10),
-      mermaModo: "formula",
+      mermaModo: "tabla_cac",
       humedadFinal: "13,5",
       manipuleo: "0,25",
       mermaPct: "",

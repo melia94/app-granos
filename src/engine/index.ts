@@ -3,3 +3,4 @@ export { calcular, convertir, reduccionFisicaHumedad, validarCondicion, ErrorDeC
 export { comparar } from "./comparador";
 export type { Comparacion, ResultadoComparado } from "./comparador";
 export { TABLA_MERMA_MAIZ_CAC } from "./tablas/maiz-cac";
+export { TABLA_MERMA_SOJA, TABLA_MERMA_TRIGO } from "./tablas/soja-trigo";
