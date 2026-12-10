@@ -2,7 +2,7 @@
  * Estado de la pantalla y su traducción a los tipos del motor.
  * Los campos numéricos se guardan como texto para aceptar "13,5" y campos vacíos.
  */
-import type { BaseKg, BaseValor, Condicion, Mercaderia, Moneda, Regla, UnidadCargo, UnidadPeso } from "../engine";
+import type { BaseKg, BaseValor, Condicion, EtapaMerma, Mercaderia, Moneda, Regla, UnidadCargo, UnidadPeso } from "../engine";
 
 export type Clase = "porcentaje" | "monto" | "secada" | "merma";
 export type EfectoUI = "cargo" | "credito" | "bonificacion" | "rebaja";
@@ -22,6 +22,7 @@ export interface GastoUI {
   puntosLibres: string;
   modoSecada: "excedente" | "todos_al_superar";
   diasLibres: string;
+  etapaMerma: Exclude<EtapaMerma, "humedad">;
 }
 
 export interface OperadorUI {
@@ -32,6 +33,7 @@ export interface OperadorUI {
   unidad: UnidadPeso;
   distanciaKm: string;
   diasAlmacenaje: string;
+  diasCobro: string;
   gastos: GastoUI[];
 }
 
@@ -47,6 +49,10 @@ export interface MercaderiaUI {
   humedadFinal: string;
   manipuleo: string;
   mermaPct: string;
+  tasaAnual: string;
+  refValor: string;
+  refMoneda: Moneda;
+  refUnidad: UnidadPeso;
 }
 
 export interface Estado {
@@ -85,6 +91,7 @@ export function gastoVacio(clase: Clase = "monto"): GastoUI {
     puntosLibres: "0",
     modoSecada: "excedente",
     diasLibres: "",
+    etapaMerma: "otras",
   };
 }
 
@@ -97,6 +104,7 @@ export function operadorVacio(n: number): OperadorUI {
     unidad: "t",
     distanciaKm: "",
     diasAlmacenaje: "",
+    diasCobro: "",
     gastos: [],
   };
 }
@@ -111,7 +119,7 @@ export function aRegla(g: GastoUI): Regla {
     case "porcentaje":
       return { ...base, tipo: "porcentaje_valor", efecto: g.efecto, porcentaje: v, sobre: g.sobreValor };
     case "merma":
-      return { ...base, tipo: "merma_porcentaje", porcentaje: v, sobre: "remanente", etapa: "otras" };
+      return { ...base, tipo: "merma_porcentaje", porcentaje: v, sobre: "remanente", etapa: g.etapaMerma };
     case "secada": {
       const hb = num(g.humedadBase) ?? 13.5;
       return {
@@ -181,6 +189,8 @@ export function aMercaderia(m: MercaderiaUI): { mercaderia: Mercaderia } | { fal
       humedadDestino: num(m.humedadDestino),
       camiones: num(m.camiones),
       tipoCambio: { arsPorUsd: tc!, fecha: m.fecha },
+      tasaAnual: num(m.tasaAnual),
+      precioReferencia: num(m.refValor) ? { valor: num(m.refValor)!, moneda: m.refMoneda, unidad: m.refUnidad } : undefined,
     },
   };
 }
@@ -194,6 +204,7 @@ export function aCondicion(op: OperadorUI, comun: Regla | null): Condicion | { f
     precio: { valor: precio, moneda: op.moneda, unidad: op.unidad },
     distanciaKm: num(op.distanciaKm),
     diasAlmacenaje: num(op.diasAlmacenaje),
+    diasCobro: num(op.diasCobro),
     reglas: [...(comun ? [comun] : []), ...op.gastos.map(aRegla)],
   };
 }
@@ -215,6 +226,10 @@ export function ejemplo(): Estado {
       humedadFinal: "13,5",
       manipuleo: "0,25",
       mermaPct: "",
+      tasaAnual: "40",
+      refValor: "212000",
+      refMoneda: "ARS",
+      refUnidad: "t",
     },
     operadores: [
       {
@@ -225,6 +240,7 @@ export function ejemplo(): Estado {
         unidad: "t",
         distanciaKm: "15",
         diasAlmacenaje: "",
+        diasCobro: "5",
         gastos: [
           g({ concepto: "Comisión acopio", clase: "porcentaje", valor: "1,5" }),
           g({ concepto: "Paritaria", clase: "monto", valor: "1200", moneda: "ARS", unidad: "por_t" }),
@@ -240,11 +256,12 @@ export function ejemplo(): Estado {
         unidad: "t",
         distanciaKm: "280",
         diasAlmacenaje: "",
+        diasCobro: "7",
         gastos: [
           g({ concepto: "Comisión corredor", clase: "porcentaje", valor: "1" }),
           g({ concepto: "Secada", clase: "secada", valor: "2,5", humedadBase: "13,5", puntosLibres: "0" }),
           g({ concepto: "Flete largo", clase: "monto", valor: "38000", moneda: "ARS", unidad: "por_t", sobreKg: "entregado" }),
-          g({ concepto: "Merma volátil", clase: "merma", valor: "0,1" }),
+          g({ concepto: "Merma volátil", clase: "merma", valor: "0,1", etapaMerma: "volatil" }),
         ],
       },
       {
@@ -255,6 +272,7 @@ export function ejemplo(): Estado {
         unidad: "t",
         distanciaKm: "40",
         diasAlmacenaje: "",
+        diasCobro: "6",
         gastos: [
           g({ concepto: "Comisión", clase: "porcentaje", valor: "1" }),
           g({ concepto: "Secada (1 punto libre)", clase: "secada", valor: "2", humedadBase: "13,5", puntosLibres: "1" }),
@@ -270,7 +288,21 @@ export function estadoVacio(): Estado {
   const e = ejemplo();
   return {
     monedaVista: "USD",
-    mercaderia: { ...e.mercaderia, kgEntregados: "", humedadDestino: "", camiones: "", tc: "" },
+    mercaderia: { ...e.mercaderia, kgEntregados: "", humedadDestino: "", camiones: "", tc: "", refValor: "" },
     operadores: [operadorVacio(1), operadorVacio(2)],
+  };
+}
+
+/** Completa con valores por defecto un estado guardado con una versión anterior de la pantalla. */
+export function normalizar(e: Estado): Estado {
+  const porDefecto: MercaderiaUI = { ...ejemplo().mercaderia, tasaAnual: "", refValor: "" };
+  return {
+    monedaVista: e.monedaVista ?? "USD",
+    mercaderia: { ...porDefecto, ...e.mercaderia },
+    operadores: (e.operadores ?? []).map((o) => ({
+      ...operadorVacio(1),
+      ...o,
+      gastos: (o.gastos ?? []).map((g) => ({ ...gastoVacio(), ...g })),
+    })),
   };
 }

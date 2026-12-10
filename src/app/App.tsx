@@ -8,6 +8,7 @@ import {
   estadoVacio,
   gastoVacio,
   ID_MERMA_COMUN,
+  normalizar,
   num,
   operadorVacio,
   reglaMermaComun,
@@ -22,7 +23,7 @@ const HUMEDAD_CAMARA: Record<string, string> = { soja: "13,5", "maíz": "14,5", 
 function cargarGuardado(): Estado | null {
   try {
     const t = localStorage.getItem(CLAVE);
-    return t ? (JSON.parse(t) as Estado) : null;
+    return t ? normalizar(JSON.parse(t) as Estado) : null;
   } catch {
     return null;
   }
@@ -168,6 +169,20 @@ export function App() {
               <Campo etiqueta="Fecha del tipo de cambio">
                 <input type="date" value={m.fecha} onChange={(e) => setMerc({ fecha: e.target.value })} />
               </Campo>
+              <Campo etiqueta="Pizarra de referencia (opcional)">
+                <div className="combo">
+                  <Num valor={m.refValor} cambia={(v) => setMerc({ refValor: v })} />
+                  <select value={m.refMoneda} onChange={(e) => setMerc({ refMoneda: e.target.value as Moneda })}>
+                    <option value="ARS">$</option>
+                    <option value="USD">USD</option>
+                  </select>
+                  <select value={m.refUnidad} onChange={(e) => setMerc({ refUnidad: e.target.value as UnidadPeso })}>
+                    <option value="t">/ t</option>
+                    <option value="qq">/ qq</option>
+                  </select>
+                </div>
+              </Campo>
+              <Campo etiqueta="Tasa anual para el plazo (%)"><Num valor={m.tasaAnual} cambia={(v) => setMerc({ tasaAnual: v })} /></Campo>
             </div>
             <div className="bloque">
               <h3>Merma por humedad común</h3>
@@ -216,6 +231,7 @@ export function App() {
                   </div>
                 </Campo>
                 <Campo etiqueta="Distancia (km)"><Num valor={op.distanciaKm} cambia={(v) => setOp(op.id, { distanciaKm: v })} /></Campo>
+                <Campo etiqueta="Días de cobro"><Num valor={op.diasCobro} cambia={(v) => setOp(op.id, { diasCobro: v })} /></Campo>
                 <Campo etiqueta="Días de almacenaje"><Num valor={op.diasAlmacenaje} cambia={(v) => setOp(op.id, { diasAlmacenaje: v })} /></Campo>
               </div>
 
@@ -265,11 +281,12 @@ export function App() {
 function Resultados({ comp, avisos, mon, kgEntregados }: { comp: ReturnType<typeof comparar>; avisos: string[]; mon: Moneda; kgEntregados: number }) {
   const t = kgEntregados / 1000;
   const mejor = comp.resultados.find((r) => r.condicionId === comp.mejorId);
+  const conRef = comp.resultados.some((r) => r.referencia);
   return (
     <>
       {mejor ? (
         <p className="veredicto ok">
-          Te deja más: <strong>{mejor.nombre}</strong>, {simbolo(mon)} {fmt(mejor[mon].netoPorTonEntregada)} por tonelada entregada.
+          Te deja más: <strong>{mejor.nombre}</strong>, {simbolo(mon)} {fmt(mejor[mon].netoActualizadoPorTon)} por tonelada entregada.
         </p>
       ) : (
         <p className="veredicto pend">{comp.motivoSinMejor}</p>
@@ -283,6 +300,7 @@ function Resultados({ comp, avisos, mon, kgEntregados }: { comp: ReturnType<type
               <th>Operador</th>
               <th className="num">Te cobra por t</th>
               <th className="num">Neto por t entregada</th>
+              {conRef && <th className="num">Debajo de pizarra por t</th>}
               <th className="num">Diferencia por t</th>
             </tr>
           </thead>
@@ -294,14 +312,54 @@ function Resultados({ comp, avisos, mon, kgEntregados }: { comp: ReturnType<type
                   {!r.completo && <span className="etiqueta">Incompleto</span>}
                 </td>
                 <td className="num">{fmt(teCobra(r, mon) / t)}</td>
-                <td className="num fuerte">{fmt(r[mon].netoPorTonEntregada)}</td>
+                <td className="num fuerte">{fmt(r[mon].netoActualizadoPorTon)}</td>
+                {conRef && <td className="num">{r.referencia ? fmt(r.referencia[mon].total) : ""}</td>}
                 <td className="num">{r.posicion === 1 ? "—" : fmt(r.diferenciaPorTonVsMejor)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <p className="ayuda">Valores en {mon === "USD" ? "dólares" : "pesos"}. "Te cobra" suma gastos, secada y mermas propias de cada operador, sin la merma común.</p>
+      <p className="ayuda">Valores en {mon === "USD" ? "dólares" : "pesos"}. "Te cobra" suma gastos, secada y mermas propias de cada operador, sin la merma común. El neto descuenta el plazo de cobro si cargaste una tasa.</p>
+
+      {conRef && (
+        <>
+          <h3>Dónde se va la diferencia con la pizarra</h3>
+          <div className="tabla-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Por tonelada entregada</th>
+                  <th className="num">Precio</th>
+                  <th className="num">Mermas</th>
+                  <th className="num">Gastos</th>
+                  <th className="num">Plazo</th>
+                  <th className="num">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {comp.resultados.filter((r) => r.referencia).map((r) => {
+                  const b = r.referencia![mon];
+                  return (
+                    <tr key={r.condicionId}>
+                      <td>{r.nombre}</td>
+                      <td className="num">{fmt(b.precio)}</td>
+                      <td className="num">{fmt(b.mermas)}</td>
+                      <td className="num">{fmt(b.gastos)}</td>
+                      <td className="num">{fmt(b.plazo)}</td>
+                      <td className="num fuerte">{fmt(b.total)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="ayuda">
+            Pizarra {simbolo(mon)} {fmt(comp.resultados[0]!.referencia![mon].referenciaPorTon)} por t. Precio: lo que paga por debajo de la pizarra.
+            Mermas: kilos que no te pagan, a valor pizarra (incluye la merma común). Gastos: comisiones, secada, flete y demás. Plazo: costo de cobrar después.
+          </p>
+        </>
+      )}
 
       <h3>Qué te cobra cada uno</h3>
       {comp.resultados.map((r) => (
@@ -328,6 +386,18 @@ function Resultados({ comp, avisos, mon, kgEntregados }: { comp: ReturnType<type
               <span>Neto</span>
               <span className="num">{simbolo(mon)} {fmt(r[mon].resultadoComercial)}</span>
             </li>
+            {r[mon].costoFinanciero > 0 && (
+              <>
+                <li className="linea">
+                  <span>Costo de cobrar a {r.diasCobro} días</span>
+                  <span className="num">− {simbolo(mon)} {fmt(r[mon].costoFinanciero)}</span>
+                </li>
+                <li className="linea total">
+                  <span>Neto actualizado</span>
+                  <span className="num">{simbolo(mon)} {fmt(r[mon].netoActualizado)}</span>
+                </li>
+              </>
+            )}
           </ul>
           {r.pendientes.length > 0 && (
             <p className="aviso">Falta confirmar: {r.pendientes.map((p) => `${p.concepto} (${p.motivo.toLowerCase()})`).join("; ")}.</p>
@@ -422,7 +492,16 @@ function FilaGasto({ g, cambia, quitar }: { g: GastoUI; cambia: (p: Partial<Gast
         )}
 
         {g.clase === "merma" && (
-          <Campo etiqueta="Merma (%)"><Num valor={g.valor} cambia={(v) => cambia({ valor: v })} /></Campo>
+          <>
+            <Campo etiqueta="Merma (%)"><Num valor={g.valor} cambia={(v) => cambia({ valor: v })} /></Campo>
+            <Campo etiqueta="Tipo de merma">
+              <select value={g.etapaMerma} onChange={(e) => cambia({ etapaMerma: e.target.value as GastoUI["etapaMerma"] })}>
+                <option value="limpieza">Limpieza (antes del secado)</option>
+                <option value="otras">Manipuleo u otra</option>
+                <option value="volatil">Volátil (va al final)</option>
+              </select>
+            </Campo>
+          </>
         )}
       </div>
       <div className="pie-gasto">

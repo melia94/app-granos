@@ -9,6 +9,9 @@ export type Numero = number | string;
 
 export type Moneda = "ARS" | "USD";
 
+/** Etapas de merma de kilos, en el orden en que se aplican. */
+export type EtapaMerma = "limpieza" | "humedad" | "otras" | "volatil";
+
 /** Unidad de peso para precios: tonelada, quintal (100 kg) o kilogramo. */
 export type UnidadPeso = "t" | "qq" | "kg";
 
@@ -82,8 +85,12 @@ export interface ReglaMermaPorcentaje extends ReglaBase {
   porcentaje: Numero;
   /** "remanente" = sobre los kilos que quedan al momento de aplicarla. */
   sobre?: BaseKg | "remanente";
-  /** humedad: se aplica en la etapa de humedad. otras (por defecto): después. */
-  etapa?: "humedad" | "otras";
+  /**
+   * Etapa según el orden de la Cámara Arbitral (Circular CAC 10/86):
+   * limpieza → humedad (secado) → otras (manipuleo y contractuales) → volatil (siempre al final).
+   * Por defecto: otras.
+   */
+  etapa?: EtapaMerma;
 }
 
 /**
@@ -192,6 +199,10 @@ export interface Mercaderia {
   contratos?: number;
   /** Tipo de cambio de la operación: pesos por dólar, con su fecha. Siempre editable. */
   tipoCambio: { arsPorUsd: Numero; fecha: string };
+  /** Tasa nominal anual (%) para descontar los días de cobro. Sin tasa, no hay costo financiero. */
+  tasaAnual?: Numero;
+  /** Precio de referencia (por ejemplo, pizarra de la Cámara de Rosario del día). */
+  precioReferencia?: { valor: Numero; moneda: Moneda; unidad: UnidadPeso };
 }
 
 /** Las condiciones de un operador aplicadas sobre la mercadería. */
@@ -202,6 +213,8 @@ export interface Condicion {
   reglas: Regla[];
   distanciaKm?: Numero;
   diasAlmacenaje?: number;
+  /** Días desde la entrega hasta el cobro. Por defecto 0. */
+  diasCobro?: number;
 }
 
 export interface OpcionesCalculo {
@@ -243,6 +256,27 @@ export interface TotalesEnMoneda {
   importeACobrar: number;
   netoPorTonEntregada: number;
   netoPorQqEntregado: number;
+  /** Costo de cobrar a plazo: resultado comercial − valor actualizado. */
+  costoFinanciero: number;
+  /** Resultado comercial descontado al día de entrega (interés simple). */
+  netoActualizado: number;
+  netoActualizadoPorTon: number;
+}
+
+/**
+ * Descomposición, por tonelada entregada, de la diferencia entre el precio de referencia
+ * y lo que queda: referencia − neto actualizado = precio + mermas + gastos + plazo.
+ */
+export interface BrechaReferencia {
+  referenciaPorTon: number;
+  /** Lo que paga por debajo (positivo) o por encima (negativo) de la referencia, sobre kilos liquidables. */
+  precio: number;
+  /** Kilos descontados por mermas, valorados a la referencia. */
+  mermas: number;
+  /** Gastos netos de créditos y bonificaciones. */
+  gastos: number;
+  plazo: number;
+  total: number;
 }
 
 export interface Resultado {
@@ -257,4 +291,7 @@ export interface Resultado {
   completo: boolean;
   pendientes: { id: string; concepto: string; motivo: string }[];
   tipoCambio: { arsPorUsd: number; fecha: string };
+  diasCobro: number;
+  /** Presente solo si la mercadería tiene precio de referencia. */
+  referencia?: Record<Moneda, BrechaReferencia>;
 }

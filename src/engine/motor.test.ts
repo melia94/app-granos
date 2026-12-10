@@ -337,3 +337,66 @@ describe("comparador", () => {
     expect(c.motivoSinMejor).toContain("Exportador");
   });
 });
+
+describe("orden de mermas de la Cámara", () => {
+  it("limpieza → humedad → volátil, sin importar el orden de carga", () => {
+    // Limpieza 1 % de 30.000 = 300 → 29.700
+    // Humedad 16,5 → 13,5: 3,4682 % de 29.700 = 1.030,06 → 1.030 → 28.670
+    // Volátil 0,5 % de 28.670 = 143,35 → 143 → 28.527
+    const r = calcular(merc({ humedadDestino: 16.5 }), cond([
+      { id: "vol", concepto: "Merma volátil", estado: "confirmado", tipo: "merma_porcentaje", porcentaje: 0.5, etapa: "volatil" },
+      { id: "hum", concepto: "Merma por humedad", estado: "confirmado", tipo: "merma_humedad_formula", humedadFinal: 13.5 },
+      { id: "lim", concepto: "Merma por limpieza", estado: "confirmado", tipo: "merma_porcentaje", porcentaje: 1, etapa: "limpieza" },
+    ]));
+    expect(linea(r, "lim").kg).toBe(300);
+    expect(linea(r, "hum").kg).toBe(1030);
+    expect(r.kg.post_humedad).toBe(28670);
+    expect(linea(r, "vol").kg).toBe(143);
+    expect(r.kg.liquidable).toBe(28527);
+    expect(r.lineas.map((l) => l.id).slice(0, 3)).toEqual(["lim", "hum", "vol"]);
+  });
+});
+
+describe("plazo de cobro", () => {
+  it("7 días al 36 % anual: 6.000 / (1 + 0,36 × 7 / 365) = 5.958,86 → 198,63/t", () => {
+    const r = calcular(merc({ tasaAnual: 36 }), cond([], { diasCobro: 7 }));
+    expect(r.USD.resultadoComercial).toBe(6000);
+    expect(r.USD.netoActualizado).toBe(5958.86);
+    expect(r.USD.costoFinanciero).toBe(41.14);
+    expect(r.USD.netoActualizadoPorTon).toBe(198.63);
+  });
+
+  it("sin tasa o sin días, el actualizado es igual al nominal", () => {
+    expect(calcular(merc(), cond([], { diasCobro: 30 })).USD.netoActualizado).toBe(6000);
+    expect(calcular(merc({ tasaAnual: 36 }), cond([])).USD.costoFinanciero).toBe(0);
+  });
+
+  it("el comparador ordena por el neto actualizado", () => {
+    // A: 200 a 60 días al 60 %: 6.000 / 1,0986 = 5.461,47 → 182,05/t. B: 195 en el día → 195/t
+    const a = cond([], { id: "a", nombre: "Paga más, a 60 días", diasCobro: 60 });
+    const b = cond([], { id: "b", nombre: "Paga menos, en el día", precio: { valor: 195, moneda: "USD", unidad: "t" } });
+    const c = comparar(merc({ tasaAnual: 60 }), [a, b]);
+    expect(c.mejorId).toBe("b");
+  });
+});
+
+describe("brecha contra la pizarra", () => {
+  it("ejemplo de la tesis contra pizarra USD 210: 17/t = precio 9,80 + mermas 4,20 + gastos 3", () => {
+    // Precio: (210 − 200) × 29,4 t = 294 → 9,80/t. Mermas: 600 kg × 0,21 = 126 → 4,20/t. Gastos: 90 → 3/t.
+    const r = calcular(
+      merc({ precioReferencia: { valor: 210, moneda: "USD", unidad: "t" } }),
+      cond([
+        { id: "merma", concepto: "Merma", estado: "confirmado", tipo: "merma_porcentaje", porcentaje: 2, sobre: "entregado" },
+        { id: "serv", concepto: "Acondicionamiento", estado: "confirmado", tipo: "monto", efecto: "cargo", valor: 3, moneda: "USD", unidad: "por_t" },
+      ]),
+    );
+    expect(r.referencia?.USD).toEqual({ referenciaPorTon: 210, precio: 9.8, mermas: 4.2, gastos: 3, plazo: 0, total: 17 });
+    expect(r.referencia?.ARS.total).toBe(17000);
+  });
+
+  it("pizarra en pesos con precio en dólares: $ 210.000/t a 1.000 = USD 210", () => {
+    const r = calcular(merc({ precioReferencia: { valor: 210000, moneda: "ARS", unidad: "t" } }), cond([]));
+    expect(r.referencia?.USD.precio).toBe(10);
+    expect(r.referencia?.USD.total).toBe(10);
+  });
+});

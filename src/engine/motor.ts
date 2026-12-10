@@ -1,6 +1,8 @@
 import Decimal from "decimal.js";
 import type {
   BaseKg,
+  BrechaReferencia,
+  EtapaMerma,
   Condicion,
   Efecto,
   LineaResultado,
@@ -55,12 +57,12 @@ function esMerma(r: Regla): r is ReglaMerma {
   return r.tipo === "merma_porcentaje" || r.tipo === "merma_humedad_tabla" || r.tipo === "merma_humedad_formula";
 }
 
-function esMermaDeHumedad(r: Regla): boolean {
-  return (
-    r.tipo === "merma_humedad_tabla" ||
-    r.tipo === "merma_humedad_formula" ||
-    (r.tipo === "merma_porcentaje" && r.etapa === "humedad")
-  );
+/** Orden de la Cámara Arbitral (Circular CAC 10/86): limpieza → secado → manipuleo → volátil al final. */
+const ETAPAS: EtapaMerma[] = ["limpieza", "humedad", "otras", "volatil"];
+
+function etapaDe(r: ReglaMerma): EtapaMerma {
+  if (r.tipo === "merma_humedad_tabla" || r.tipo === "merma_humedad_formula") return "humedad";
+  return r.etapa ?? "otras";
 }
 
 function efectoDe(r: ReglaMonetaria): Efecto {
@@ -94,7 +96,8 @@ export function validarCondicion(cond: Condicion): void {
     ids.add(r.id);
 
     if (esMerma(r) && r.sobre && r.sobre !== "remanente") {
-      const permitidas = esMermaDeHumedad(r) ? BASES_ETAPA_HUMEDAD : BASES_ETAPA_OTRAS;
+      const e = etapaDe(r);
+      const permitidas = e === "limpieza" || e === "humedad" ? BASES_ETAPA_HUMEDAD : BASES_ETAPA_OTRAS;
       if (!permitidas.includes(r.sobre)) {
         throw new ErrorDeConfiguracion(
           `"${r.concepto}": una merma no puede calcularse sobre "${r.sobre}", que todavía no existe en esa etapa (dependencia circular).`,
@@ -263,9 +266,10 @@ export function calcular(merc: Mercaderia, cond: Condicion, opciones: OpcionesCa
     lineas.push(linea);
   };
 
-  ordenarReglas(cond.reglas, (r): r is ReglaMerma => esMerma(r) && esMermaDeHumedad(r)).forEach(aplicarMerma);
-  kg.post_humedad = remanente;
-  ordenarReglas(cond.reglas, (r): r is ReglaMerma => esMerma(r) && !esMermaDeHumedad(r)).forEach(aplicarMerma);
+  for (const etapa of ETAPAS) {
+    ordenarReglas(cond.reglas, (r): r is ReglaMerma => esMerma(r) && etapaDe(r) === etapa).forEach(aplicarMerma);
+    if (etapa === "humedad") kg.post_humedad = remanente;
+  }
   kg.post_mermas = remanente;
   kg.liquidable = remanente;
 
@@ -465,6 +469,15 @@ export function calcular(merc: Mercaderia, cond: Condicion, opciones: OpcionesCa
   const despuesImpuestos = resultadoComercial.minus(acumulado.impuesto);
   const aCobrar = despuesImpuestos.minus(acumulado.retencion);
 
+  // Plazo de cobro: interés simple con la tasa nominal anual de la mercadería.
+  const diasCobro = cond.diasCobro ?? 0;
+  if (diasCobro < 0) throw new ErrorDeConfiguracion("Los días de cobro no pueden ser negativos.");
+  const tasa = merc.tasaAnual !== undefined ? D(merc.tasaAnual) : CERO;
+  const factor = D(1).plus(tasa.div(100).mul(diasCobro).div(365));
+  const actualizado = resultadoComercial.div(factor);
+  const costoFinanciero = resultadoComercial.minus(actualizado);
+  const tEntregadas = entregado.div(1000);
+
   const totales = (a: Moneda): TotalesEnMoneda => {
     const c = (d: D) => rI(convertir(d, moneda, a, tc));
     const rc = c(resultadoComercial);
@@ -482,8 +495,36 @@ export function calcular(merc: Mercaderia, cond: Condicion, opciones: OpcionesCa
       importeACobrar: c(aCobrar).toNumber(),
       netoPorTonEntregada: rI(convertir(resultadoComercial, moneda, a, tc).div(entregado.div(1000))).toNumber(),
       netoPorQqEntregado: rI(convertir(resultadoComercial, moneda, a, tc).div(entregado.div(100))).toNumber(),
+      costoFinanciero: c(costoFinanciero).toNumber(),
+      netoActualizado: c(actualizado).toNumber(),
+      netoActualizadoPorTon: rI(convertir(actualizado, moneda, a, tc).div(tEntregadas)).toNumber(),
     };
   };
+
+  // Brecha contra el precio de referencia, por tonelada entregada.
+  let referencia: Resultado["referencia"];
+  if (merc.precioReferencia) {
+    const ref = merc.precioReferencia;
+    const refKg = convertir(ref.valor, ref.moneda, moneda, tc).div(KG_POR[ref.unidad]);
+    const liquidable = kg.liquidable as D;
+    const total = refKg.mul(entregado).minus(actualizado);
+    const mermas = refKg.mul(entregado.minus(liquidable));
+    const gastos = valorBruto.minus(resultadoComercial);
+    const plazo = costoFinanciero;
+    const precio = total.minus(mermas).minus(gastos).minus(plazo);
+    const brecha = (a: Moneda): BrechaReferencia => {
+      const pt = (d: D) => rI(convertir(d, moneda, a, tc).div(tEntregadas)).toNumber();
+      return {
+        referenciaPorTon: rI(convertir(refKg.mul(1000), moneda, a, tc)).toNumber(),
+        precio: pt(precio),
+        mermas: pt(mermas),
+        gastos: pt(gastos),
+        plazo: pt(plazo),
+        total: pt(total),
+      };
+    };
+    referencia = { ARS: brecha("ARS"), USD: brecha("USD") };
+  }
 
   const kgSalida = Object.fromEntries(
     (Object.keys(NOMBRE_BASE_KG) as BaseKg[]).map((b) => [b, rK(kg[b] as D).toNumber()]),
@@ -500,5 +541,7 @@ export function calcular(merc: Mercaderia, cond: Condicion, opciones: OpcionesCa
     completo: pendientes.length === 0,
     pendientes,
     tipoCambio: { arsPorUsd: tc.toNumber(), fecha: merc.tipoCambio.fecha },
+    diasCobro,
+    referencia,
   };
 }
