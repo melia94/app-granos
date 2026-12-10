@@ -238,11 +238,11 @@ export function calcular(merc: Mercaderia, cond: Condicion, opciones: OpcionesCa
           lineas.push(linea);
           return;
         }
-        pct = D(fila.merma);
-        const fisica = reduccionFisicaHumedad(h, hBase);
+        const manip = r.manipuleo !== undefined ? D(r.manipuleo) : CERO;
+        pct = D(fila.merma).plus(manip);
         detalle =
-          `Tabla ${r.fuente}${r.vigencia ? ` (vigencia ${r.vigencia})` : ""}: humedad ${fmt(h, 1)} % → merma ${fmt(pct, 4)} % sobre ${nombreBase}. ` +
-          `Reducción física teórica a ${fmt(hBase, 1)} %: ${fmt(fisica, 4)} %`;
+          `${r.fuente}${r.vigencia ? ` (vigencia ${r.vigencia})` : ""}: humedad ${fmt(h, 1)} % → merma ${fmt(D(fila.merma), 2)} %` +
+          (manip.gt(0) ? ` + manipuleo ${fmt(manip, 2)} %` : "") + ` sobre ${nombreBase}`;
       }
     } else {
       const hf = D(r.humedadFinal);

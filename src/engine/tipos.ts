@@ -103,6 +103,8 @@ export interface ReglaMermaHumedadTabla extends ReglaBase {
   tabla: { humedad: Numero; merma: Numero }[];
   /** Humedad base comercial: a esa humedad o menos, la merma es cero. */
   humedadBase: Numero;
+  /** Porcentaje de manipuleo que se adiciona cuando corresponde merma por tabla. */
+  manipuleo?: Numero;
   fuente: string;
   vigencia?: string;
   sobre?: BaseKg | "remanente";

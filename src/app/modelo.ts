@@ -2,6 +2,7 @@
  * Estado de la pantalla y su traducción a los tipos del motor.
  * Los campos numéricos se guardan como texto para aceptar "13,5" y campos vacíos.
  */
+import { TABLA_MERMA_MAIZ_CAC } from "../engine";
 import type { BaseKg, BaseValor, Condicion, EtapaMerma, Mercaderia, Moneda, Regla, UnidadCargo, UnidadPeso } from "../engine";
 
 export type Clase = "porcentaje" | "monto" | "secada" | "merma";
@@ -45,7 +46,7 @@ export interface MercaderiaUI {
   camiones: string;
   tc: string;
   fecha: string;
-  mermaModo: "ninguna" | "formula" | "porcentaje";
+  mermaModo: "ninguna" | "formula" | "porcentaje" | "tabla_cac";
   humedadFinal: string;
   manipuleo: string;
   mermaPct: string;
@@ -149,6 +150,9 @@ export function aRegla(g: GastoUI): Regla {
 }
 
 export function reglaMermaComun(m: MercaderiaUI): Regla | null {
+  if (m.mermaModo === "tabla_cac" && m.cultivo === "maíz") {
+    return { id: ID_MERMA_COMUN, concepto: "Merma por humedad (común a todos)", estado: "confirmado", ...TABLA_MERMA_MAIZ_CAC };
+  }
   if (m.mermaModo === "formula") {
     return {
       id: ID_MERMA_COMUN,

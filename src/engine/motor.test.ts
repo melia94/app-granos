@@ -3,7 +3,7 @@
  * Mercadería base: 30.000 kg entregados, tipo de cambio 1.000 ARS/USD.
  */
 import { describe, expect, it } from "vitest";
-import { calcular, comparar, ErrorDeConfiguracion, reduccionFisicaHumedad } from "./index";
+import { calcular, comparar, ErrorDeConfiguracion, reduccionFisicaHumedad, TABLA_MERMA_MAIZ_CAC } from "./index";
 import type { Condicion, Mercaderia, Regla } from "./index";
 
 const merc = (extra: Partial<Mercaderia> = {}): Mercaderia => ({
@@ -398,5 +398,18 @@ describe("brecha contra la pizarra", () => {
     const r = calcular(merc({ precioReferencia: { valor: 210000, moneda: "ARS", unidad: "t" } }), cond([]));
     expect(r.referencia?.USD.precio).toBe(10);
     expect(r.referencia?.USD.total).toBe(10);
+  });
+});
+
+describe("tabla oficial de merma de maíz (CAC)", () => {
+  const regla = { id: "mh", concepto: "Merma por humedad", estado: "confirmado" as const, ...TABLA_MERMA_MAIZ_CAC };
+  it("15,0 % → 1,73 % + 0,25 % de manipuleo = 1,98 % × 30.000 = 594 kg", () => {
+    expect(linea(calcular(merc({ cultivo: "maíz", humedadDestino: 15 }), cond([regla])), "mh").kg).toBe(594);
+  });
+  it("hasta 14,5 % no hay merma ni manipuleo", () => {
+    expect(linea(calcular(merc({ cultivo: "maíz", humedadDestino: 14.5 }), cond([regla])), "mh").kg).toBe(0);
+  });
+  it("fuera de la tabla (25,1 %) queda pendiente", () => {
+    expect(calcular(merc({ cultivo: "maíz", humedadDestino: 25.1 }), cond([regla])).completo).toBe(false);
   });
 });

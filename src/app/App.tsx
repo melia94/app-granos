@@ -157,7 +157,12 @@ export function App() {
             <p className="ayuda">La misma para todos los operadores.</p>
             <div className="grilla">
               <Campo etiqueta="Cultivo">
-                <select value={m.cultivo} onChange={(e) => { const c = e.target.value; const h = HUMEDAD_CAMARA[c]; setMerc(h ? { cultivo: c, humedadFinal: h } : { cultivo: c }); }}>
+                <select value={m.cultivo} onChange={(e) => {
+                  const c = e.target.value;
+                  const h = HUMEDAD_CAMARA[c];
+                  const modo = c === "maíz" ? "tabla_cac" : m.mermaModo === "tabla_cac" ? "formula" : m.mermaModo;
+                  setMerc({ cultivo: c, mermaModo: modo, ...(h ? { humedadFinal: h } : {}) });
+                }}>
                   {["soja", "maíz", "trigo", "girasol", "sorgo", "cebada"].map((c) => <option key={c}>{c}</option>)}
                 </select>
               </Campo>
@@ -190,6 +195,7 @@ export function App() {
               <div className="grilla">
                 <Campo etiqueta="Cómo se calcula">
                   <select value={m.mermaModo} onChange={(e) => setMerc({ mermaModo: e.target.value as MercaderiaUI["mermaModo"] })}>
+                    {m.cultivo === "maíz" && <option value="tabla_cac">Tabla oficial CAC (maíz)</option>}
                     <option value="formula">Fórmula (secado a condición Cámara)</option>
                     <option value="porcentaje">Porcentaje fijo</option>
                     <option value="ninguna">Sin merma común</option>
@@ -205,7 +211,11 @@ export function App() {
                   <Campo etiqueta="Merma (%)"><Num valor={m.mermaPct} cambia={(v) => setMerc({ mermaPct: v })} /></Campo>
                 )}
               </div>
-              <p className="ayuda">Humedad según norma de calidad: soja 13,5 %, maíz 14,5 %, trigo 14 %, girasol 11 %. La tabla oficial de merma se incorpora cuando la tengamos cargada.</p>
+              <p className="ayuda">
+                {m.mermaModo === "tabla_cac"
+                  ? "Tabla de merma por secado de maíz de la Cámara Arbitral de Rosario, más 0,25 % de manipuleo. Desde 14,6 % hasta 25 %."
+                  : "Humedad según norma de calidad: soja 13,5 %, maíz 14,5 %, trigo 14 %, girasol 11 %. Para maíz está disponible la tabla oficial; la de soja se incorpora cuando la tengamos."}
+              </p>
             </div>
           </section>
 
