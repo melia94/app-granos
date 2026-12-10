@@ -243,7 +243,7 @@ export function App() {
                   </button>
                 </div>
               )}
-              <Campo etiqueta="Tasa anual para el plazo (%)"><Num valor={m.tasaAnual} placeholder="sin tasa: no se analiza el plazo" cambia={(v) => setMerc({ tasaAnual: v })} /></Campo>
+              <Campo etiqueta="Tasa anual para el plazo (%)"><Num valor={m.tasaAnual} placeholder="sin tasa" cambia={(v) => setMerc({ tasaAnual: v })} /></Campo>
             </div>
             <div className="bloque">
               <h3>Merma por humedad común</h3>
@@ -700,7 +700,7 @@ function FilaGasto({ g, kmOperador, abierto, alternar, cambia, quitar }: {
             value={g.noAplica ? "na" : g.pendiente ? "pend" : "ok"}
             onChange={(e) => cambia({ pendiente: e.target.value === "pend", noAplica: e.target.value === "na" })}
           >
-            <option value="ok">Cargado</option>
+            <option value="ok">Incluido</option>
             <option value="pend">A confirmar</option>
             <option value="na">No aplica</option>
           </select>

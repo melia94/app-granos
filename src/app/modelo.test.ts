@@ -265,3 +265,17 @@ describe("resumen de un porcentaje vacío", () => {
     expect(resumenGasto(gastoAtajo("sellado", "13,5"))).toBe("porcentaje sin cargar sobre valor bruto");
   });
 });
+
+describe("empezar de cero", () => {
+  it("no arrastra datos del ejemplo: tasa, pizarra, tipo de cambio, kilos y humedad vacíos", async () => {
+    const { estadoVacio } = await import("./modelo");
+    const m = estadoVacio().mercaderia;
+    expect([m.tasaAnual, m.refValor, m.tc, m.kgEntregados, m.humedadDestino, m.camiones, m.contratos]).toEqual(["", "", "", "", "", "", ""]);
+  });
+});
+
+describe("tarifa CATAC en el resumen", () => {
+  it("siempre con dos decimales: 15 km CATAC llena = $ 10.811,60/t", () => {
+    expect(resumenGasto({ ...gastoAtajo("flete", "13,5"), ajusteCatac: "0", km: "15" })).toBe("CATAC llena · 15 km · $ 10.811,60/t");
+  });
+});

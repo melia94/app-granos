@@ -435,7 +435,7 @@ export function estadoVacio(): Estado {
   const e = ejemplo();
   return {
     monedaVista: "USD",
-    mercaderia: { ...e.mercaderia, kgEntregados: "", humedadDestino: "", camiones: "", tc: "", refValor: "" },
+    mercaderia: { ...e.mercaderia, kgEntregados: "", humedadDestino: "", camiones: "", tc: "", refValor: "", tasaAnual: "", contratos: "" },
     operadores: [operadorVacio(1), operadorVacio(2)],
   };
 }
@@ -502,7 +502,7 @@ export function resumenGasto(g: GastoUI, kmOperador?: number): string {
       return [
         ajuste !== undefined ? etiquetaCatac(ajuste) : "CATAC, ajuste sin cargar",
         km !== undefined ? `${fmtAR(km)} km` : "km sin cargar",
-        ...(tarifa !== undefined ? [`$ ${fmtAR(tarifa)}/t`] : []),
+        ...(tarifa !== undefined ? [`$ ${new Intl.NumberFormat("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(tarifa)}/t`] : []),
       ].join(" · ") + credito;
     }
   }
