@@ -31,6 +31,8 @@ export interface GastoUI {
   /** Flete por km: distancia (vacío = la del operador) y ajuste sobre CATAC en % (−10 = CATAC menos 10 %). */
   km: string;
   ajusteCatac: string;
+  /** Viaje con tarifa propia en $/t (en lugar de CATAC). */
+  tarifaPropia: boolean;
 }
 
 export interface OperadorUI {
@@ -71,6 +73,14 @@ export interface Estado {
 
 export const ID_MERMA_COMUN = "comun-humedad";
 
+/** Cultivos de la app: soja y maíz. */
+export const CULTIVOS = ["soja", "maíz"];
+/** Humedad de la condición Cámara y rango de la barra de humedad, por cultivo. */
+export const HUMEDAD_POR_CULTIVO: Record<string, { camara: string; rango: [number, number] }> = {
+  soja: { camara: "13,5", rango: [12.5, 22] },
+  "maíz": { camara: "14,5", rango: [13.5, 25] },
+};
+
 let contador = 0;
 export const nuevoId = (prefijo: string) => `${prefijo}-${Date.now().toString(36)}-${(contador++).toString(36)}`;
 
@@ -102,10 +112,11 @@ export function gastoVacio(clase: Clase = "monto"): GastoUI {
     etapaMerma: "otras",
     km: "",
     ajusteCatac: "0",
+    tarifaPropia: false,
   };
 }
 
-export type Atajo = "comision" | "paritaria" | "secada" | "flete" | "contraflete" | "otro";
+export type Atajo = "comision" | "paritaria" | "secada" | "flete_corto" | "flete" | "contraflete" | "otro";
 
 /** Conceptos frecuentes con lo mínimo ya completo; el importe queda vacío (a confirmar) hasta que lo cargues. */
 export function gastoAtajo(a: Atajo, humedadBase: string): GastoUI {
@@ -117,6 +128,8 @@ export function gastoAtajo(a: Atajo, humedadBase: string): GastoUI {
       return { ...g, concepto: "Paritaria", clase: "monto", moneda: "ARS", unidad: "por_t" };
     case "secada":
       return { ...g, concepto: "Secada", clase: "secada", humedadBase };
+    case "flete_corto":
+      return { ...g, concepto: "Flete corto", clase: "flete_catac" };
     case "flete":
       return { ...g, concepto: "Flete", clase: "flete_catac" };
     case "contraflete":
@@ -170,6 +183,20 @@ export function aRegla(g: GastoUI, kmOperador?: number): Regla {
       };
     }
     case "flete_catac": {
+      if (g.tarifaPropia) {
+        return {
+          id: g.id,
+          concepto: `${g.concepto.trim() || "Flete"} (tarifa propia)`,
+          estado,
+          tipo: "monto",
+          efecto: g.efecto === "credito" ? "credito" : "cargo",
+          valor: v,
+          moneda: g.moneda,
+          unidad: "por_t",
+          sobreKg: "entregado",
+          categoria: "logistica",
+        };
+      }
       const km = num(g.km) ?? kmOperador;
       const ajuste = num(g.ajusteCatac) ?? 0;
       const tarifa = km !== undefined ? tarifaCatac(km, ajuste) : undefined;
@@ -355,7 +382,7 @@ export function normalizar(e: Estado): Estado {
   const porDefecto: MercaderiaUI = { ...ejemplo().mercaderia, tasaAnual: "", refValor: "" };
   return {
     monedaVista: e.monedaVista ?? "USD",
-    mercaderia: { ...porDefecto, ...e.mercaderia },
+    mercaderia: { ...porDefecto, ...e.mercaderia, cultivo: CULTIVOS.includes(e.mercaderia?.cultivo) ? e.mercaderia.cultivo : "soja" },
     operadores: (e.operadores ?? []).map((o) => ({
       ...operadorVacio(1),
       ...o,

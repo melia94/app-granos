@@ -101,3 +101,29 @@ button.chico { padding: 5px 10px; font-size: 13px; }
 .ayuda.tarifa { grid-column: 1 / -1; margin: 0; }
 .campo.ancho { grid-column: span 2; }
 @media (max-width: 420px) { .campo.ancho { grid-column: 1 / -1; } }
+
+.tablero { border-bottom: 1px solid var(--borde); padding-bottom: 12px; margin-bottom: 12px; }
+.decision { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border-radius: 8px; margin: 8px 0 12px; }
+.decision.ok { background: var(--verde-claro); }
+.decision.pend { background: var(--ambar-claro); }
+.decision .rotulo { font-size: 13px; color: var(--suave); }
+.decision .ganador { font-size: 24px; line-height: 1.15; border-left: 4px solid; padding-left: 8px; }
+.decision .margen { font-size: 15px; font-variant-numeric: tabular-nums; }
+.decision .nota { font-size: 13px; color: var(--ambar); margin-top: 4px; }
+.humedad { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; margin: 4px 0 8px; }
+.humedad label { font-weight: 600; font-size: 14px; }
+.humedad input[type=range] { accent-color: var(--verde); padding: 0; border: none; height: 28px; }
+.humedad output { font-weight: 700; font-variant-numeric: tabular-nums; min-width: 4.5em; text-align: right; font-size: 18px; }
+.grafico { margin: 0; }
+.grafico figcaption { font-size: 13px; color: var(--suave); margin-bottom: 4px; }
+.leyenda { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; margin-bottom: 4px; }
+.leyenda i, .tooltip i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+.leyenda i.punteada { background-image: linear-gradient(90deg, transparent 50%, #fff 50%) !important; background-size: 6px 3px; }
+.lienzo { position: relative; }
+.lienzo svg { width: 100%; height: auto; display: block; touch-action: pan-y; }
+.lienzo .grilla { stroke: var(--borde); stroke-width: 1; }
+.lienzo .eje { font-size: 11px; fill: var(--suave); }
+.lienzo .actual { stroke: var(--tinta); stroke-width: 1; stroke-dasharray: 3 3; }
+.lienzo .cruz { stroke: var(--suave); stroke-width: 1; }
+.tooltip { position: absolute; top: 4px; transform: translateX(-50%); background: #fff; border: 1px solid var(--borde); border-radius: 6px; padding: 6px 8px; font-size: 12px; pointer-events: none; display: flex; flex-direction: column; gap: 2px; white-space: nowrap; box-shadow: 0 2px 6px rgba(0,0,0,.08); font-variant-numeric: tabular-nums; }
+.lectura { font-size: 14px; margin: 8px 0 0; }

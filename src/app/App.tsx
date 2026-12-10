@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { CATAC_VIGENTE, comparar, convertir, PIZARRA_ROSARIO, tarifaCatac, validarCondicion } from "../engine";
+import { Tablero } from "./Tablero";
 import type { BaseKg, Condicion, LineaResultado, Moneda, Resultado, UnidadCargo, UnidadPeso } from "../engine";
 import {
   aCondicion,
   aMercaderia,
   ejemplo,
+  CULTIVOS,
   estadoVacio,
   etiquetaCatac,
+  HUMEDAD_POR_CULTIVO,
   gastoAtajo,
   ID_MERMA_COMUN,
   normalizar,
@@ -19,8 +22,8 @@ import type { Atajo, Clase, EfectoUI, Estado, GastoUI, MercaderiaUI, OperadorUI 
 
 const CLAVE = "comparador-granos-v1";
 
-/** Humedad de la condición Cámara (normas de calidad SAGyP / SENASA). Editable. */
-const HUMEDAD_CAMARA: Record<string, string> = { soja: "13,5", "maíz": "14,5", trigo: "14", girasol: "11" };
+/** Humedad de la condición Cámara (normas de calidad): soja 13,5 %, maíz 14,5 %. Editable. */
+const HUMEDAD_CAMARA: Record<string, string> = Object.fromEntries(Object.entries(HUMEDAD_POR_CULTIVO).map(([c, v]) => [c, v.camara]));
 
 function cargarGuardado(): Estado | null {
   try {
@@ -67,12 +70,12 @@ const CLASES: { v: Clase; t: string }[] = [
   { v: "porcentaje", t: "% sobre el valor" },
   { v: "secada", t: "Secada" },
   { v: "merma", t: "Merma de kilos" },
-  { v: "flete_catac", t: "Flete por km (CATAC)" },
 ];
 const ATAJOS: { a: Atajo; t: string }[] = [
   { a: "comision", t: "Comisión" },
   { a: "paritaria", t: "Paritaria" },
   { a: "secada", t: "Secada" },
+  { a: "flete_corto", t: "Flete corto" },
   { a: "flete", t: "Flete" },
   { a: "contraflete", t: "Contraflete" },
   { a: "otro", t: "Otro" },
@@ -143,7 +146,7 @@ export function App() {
       }
     }
     if (conds.length === 0) return { aviso: avisos[0] ?? "Cargá al menos un operador con precio." } as const;
-    return { comp: comparar(m.mercaderia, conds, estado.monedaVista), avisos, kgEntregados: num(estado.mercaderia.kgEntregados)! };
+    return { comp: comparar(m.mercaderia, conds, estado.monedaVista), avisos, kgEntregados: num(estado.mercaderia.kgEntregados)!, mercaderia: m.mercaderia, conds };
   }, [estado]);
 
   const mon = estado.monedaVista;
@@ -183,7 +186,7 @@ export function App() {
                     ...(usabaPizarra ? { refValor: pizNueva !== undefined ? String(pizNueva) : "" } : {}),
                   });
                 }}>
-                  {["soja", "maíz", "trigo", "girasol", "sorgo", "cebada"].map((c) => <option key={c}>{c}</option>)}
+                  {CULTIVOS.map((c) => <option key={c}>{c}</option>)}
                 </select>
               </Campo>
               <Campo etiqueta="Kilos entregados"><Num valor={m.kgEntregados} cambia={(v) => setMerc({ kgEntregados: v })} /></Campo>
@@ -315,7 +318,19 @@ export function App() {
             {"aviso" in calculo ? (
               <p className="aviso">{calculo.aviso}</p>
             ) : (
-              <Resultados comp={calculo.comp} avisos={calculo.avisos} mon={mon} kgEntregados={calculo.kgEntregados} />
+              <>
+                <Tablero
+                  comp={calculo.comp}
+                  mercaderia={calculo.mercaderia}
+                  condiciones={calculo.conds}
+                  ordenIds={estado.operadores.map((o) => o.id)}
+                  mon={mon}
+                  humedad={num(m.humedadDestino)}
+                  rango={(HUMEDAD_POR_CULTIVO[m.cultivo] ?? HUMEDAD_POR_CULTIVO.soja!).rango}
+                  cambiarHumedad={(h) => setMerc({ humedadDestino: h })}
+                />
+                <Resultados comp={calculo.comp} avisos={calculo.avisos} mon={mon} kgEntregados={calculo.kgEntregados} />
+              </>
             )}
           </section>
         </aside>
@@ -326,17 +341,9 @@ export function App() {
 
 function Resultados({ comp, avisos, mon, kgEntregados }: { comp: ReturnType<typeof comparar>; avisos: string[]; mon: Moneda; kgEntregados: number }) {
   const t = kgEntregados / 1000;
-  const mejor = comp.resultados.find((r) => r.condicionId === comp.mejorId);
   const conRef = comp.resultados.some((r) => r.referencia);
   return (
     <>
-      {mejor ? (
-        <p className="veredicto ok">
-          Te deja más: <strong>{mejor.nombre}</strong>, {simbolo(mon)} {fmt(mejor[mon].netoActualizadoPorTon)} por tonelada entregada.
-        </p>
-      ) : (
-        <p className="veredicto pend">{comp.motivoSinMejor}</p>
-      )}
       {avisos.map((a) => <p className="aviso" key={a}>{a}</p>)}
 
       <div className="tabla-scroll">
@@ -457,7 +464,7 @@ function Resultados({ comp, avisos, mon, kgEntregados }: { comp: ReturnType<type
 function FilaGasto({ g, kmOperador, cambia, quitar }: { g: GastoUI; kmOperador: string; cambia: (p: Partial<GastoUI>) => void; quitar: () => void }) {
   const kmFlete = num(g.km) ?? num(kmOperador);
   const ajuste = num(g.ajusteCatac) ?? 0;
-  const tarifa = g.clase === "flete_catac" && kmFlete !== undefined ? tarifaCatac(kmFlete, ajuste) : undefined;
+  const tarifa = g.clase === "flete_catac" && !g.tarifaPropia && kmFlete !== undefined ? tarifaCatac(kmFlete, ajuste) : undefined;
   const ajusteFijo = ["0", "-10", "-15"].includes(g.ajusteCatac);
   return (
     <div className={`gasto ${g.pendiente ? "pend" : ""}`}>
@@ -465,11 +472,13 @@ function FilaGasto({ g, kmOperador, cambia, quitar }: { g: GastoUI; kmOperador: 
         <Campo etiqueta="Concepto">
           <input value={g.concepto} placeholder="Ej.: comisión, flete, paritaria" onChange={(e) => cambia({ concepto: e.target.value })} />
         </Campo>
-        <Campo etiqueta="Tipo">
-          <select value={g.clase} onChange={(e) => cambia({ clase: e.target.value as Clase })}>
-            {CLASES.map((c) => <option key={c.v} value={c.v}>{c.t}</option>)}
-          </select>
-        </Campo>
+        {g.clase !== "flete_catac" && (
+          <Campo etiqueta="Tipo">
+            <select value={g.clase} onChange={(e) => cambia({ clase: e.target.value as Clase })}>
+              {CLASES.map((c) => <option key={c.v} value={c.v}>{c.t}</option>)}
+            </select>
+          </Campo>
+        )}
         {(g.clase === "monto" || g.clase === "porcentaje") && (
           <Campo etiqueta="Efecto">
             <select value={g.efecto} onChange={(e) => cambia({ efecto: e.target.value as EfectoUI })}>
@@ -543,18 +552,38 @@ function FilaGasto({ g, kmOperador, cambia, quitar }: { g: GastoUI; kmOperador: 
 
         {g.clase === "flete_catac" && (
           <>
-            <Campo etiqueta="Km">
-              <input inputMode="decimal" value={g.km} placeholder={kmOperador ? `${kmOperador} (del operador)` : ""} onChange={(e) => cambia({ km: e.target.value })} />
-            </Campo>
             <Campo etiqueta="Tarifa">
-              <select value={ajusteFijo ? g.ajusteCatac : "otro"} onChange={(e) => cambia({ ajusteCatac: e.target.value === "otro" ? "-5" : e.target.value })}>
+              <select
+                value={g.tarifaPropia ? "propia" : ajusteFijo ? g.ajusteCatac : "otro"}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (v === "propia") cambia({ tarifaPropia: true, moneda: "ARS" });
+                  else cambia({ tarifaPropia: false, ajusteCatac: v === "otro" ? "-5" : v });
+                }}
+              >
                 <option value="0">CATAC llena</option>
                 <option value="-10">CATAC −10 %</option>
                 <option value="-15">CATAC −15 %</option>
-                <option value="otro">Otro %</option>
+                <option value="otro">CATAC otro %</option>
+                <option value="propia">Tarifa propia por t</option>
               </select>
             </Campo>
-            {!ajusteFijo && (
+            {g.tarifaPropia ? (
+              <Campo etiqueta="Tarifa por t" ancho>
+                <div className="combo">
+                  <Num valor={g.valor} cambia={(v) => cambia({ valor: v })} />
+                  <select value={g.moneda} onChange={(e) => cambia({ moneda: e.target.value as Moneda })}>
+                    <option value="ARS">$</option>
+                    <option value="USD">USD</option>
+                  </select>
+                </div>
+              </Campo>
+            ) : (
+              <Campo etiqueta="Km">
+                <input inputMode="decimal" value={g.km} placeholder={kmOperador ? `${kmOperador} (del operador)` : ""} onChange={(e) => cambia({ km: e.target.value })} />
+              </Campo>
+            )}
+            {!g.tarifaPropia && !ajusteFijo && (
               <Campo etiqueta="Ajuste sobre CATAC (%)"><Num valor={g.ajusteCatac} cambia={(v) => cambia({ ajusteCatac: v })} /></Campo>
             )}
             <Campo etiqueta="Efecto">
@@ -564,7 +593,9 @@ function FilaGasto({ g, kmOperador, cambia, quitar }: { g: GastoUI; kmOperador: 
               </select>
             </Campo>
             <p className="ayuda tarifa">
-              {tarifa !== undefined
+              {g.tarifaPropia
+                ? "Tarifa negociada, por tonelada entregada."
+                : tarifa !== undefined
                 ? `${etiquetaCatac(ajuste)}: $ ${fmt(tarifa)} por t (${CATAC_VIGENTE.nombre}).`
                 : kmFlete === undefined
                   ? "Cargá los km acá o en la distancia del operador."
