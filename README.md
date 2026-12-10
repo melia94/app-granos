@@ -7,7 +7,9 @@ Proyecto ligado a la tesis «Costos ocultos en la comercialización de granos» 
 ## Estado
 
 - [x] Motor de cálculo con pruebas (`src/engine`)
-- [ ] Interfaz, base de datos (Supabase) y publicación (Vercel)
+- [x] Comparador de prueba (calculadora, sin base de datos): `src/app`
+- [ ] Guardar condiciones y operadores (Supabase)
+- [ ] Control de liquidaciones
 
 ## Comandos
 
@@ -15,4 +17,6 @@ Proyecto ligado a la tesis «Costos ocultos en la comercialización de granos» 
 npm install
 npm test          # pruebas del motor
 npm run typecheck # chequeo de tipos
+npm run dev       # comparador en modo desarrollo
+npm run build:single # comparador en un solo archivo HTML
 ```

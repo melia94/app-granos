@@ -1,0 +1,448 @@
+import { useEffect, useMemo, useState } from "react";
+import { comparar, convertir, validarCondicion } from "../engine";
+import type { BaseKg, Condicion, LineaResultado, Moneda, Resultado, UnidadCargo, UnidadPeso } from "../engine";
+import {
+  aCondicion,
+  aMercaderia,
+  ejemplo,
+  estadoVacio,
+  gastoVacio,
+  ID_MERMA_COMUN,
+  num,
+  operadorVacio,
+  reglaMermaComun,
+} from "./modelo";
+import type { Clase, EfectoUI, Estado, GastoUI, MercaderiaUI, OperadorUI } from "./modelo";
+
+const CLAVE = "comparador-granos-v1";
+
+function cargarGuardado(): Estado | null {
+  try {
+    const t = localStorage.getItem(CLAVE);
+    return t ? (JSON.parse(t) as Estado) : null;
+  } catch {
+    return null;
+  }
+}
+
+function guardar(e: Estado) {
+  try {
+    localStorage.setItem(CLAVE, JSON.stringify(e));
+  } catch {
+    // Sin almacenamiento disponible: la app funciona igual, sin recordar los datos.
+  }
+}
+
+const fmt = (n: number, dec = 2) =>
+  new Intl.NumberFormat("es-AR", { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(n);
+const simbolo = (m: Moneda) => (m === "USD" ? "USD" : "$");
+
+const UNIDADES: { v: UnidadCargo; t: string }[] = [
+  { v: "por_t", t: "por tonelada" },
+  { v: "por_qq", t: "por quintal" },
+  { v: "por_kg", t: "por kg" },
+  { v: "fijo_operacion", t: "fijo por operación" },
+  { v: "por_camion", t: "por camión" },
+  { v: "por_contrato", t: "por contrato" },
+  { v: "por_km", t: "por km" },
+  { v: "por_t_km", t: "por t·km" },
+  { v: "por_t_dia", t: "por t·día" },
+  { v: "por_t_mes", t: "por t·mes" },
+];
+const POR_PESO: UnidadCargo[] = ["por_t", "por_qq", "por_kg", "por_t_km", "por_t_dia", "por_t_mes"];
+const POR_TIEMPO: UnidadCargo[] = ["por_t_dia", "por_t_mes"];
+const BASES_KG: { v: BaseKg; t: string }[] = [
+  { v: "recepcion_neto", t: "kilos recibidos" },
+  { v: "entregado", t: "kilos entregados" },
+  { v: "liquidable", t: "kilos liquidables" },
+];
+const CLASES: { v: Clase; t: string }[] = [
+  { v: "monto", t: "Importe" },
+  { v: "porcentaje", t: "% sobre el valor" },
+  { v: "secada", t: "Secada" },
+  { v: "merma", t: "Merma de kilos" },
+];
+const EFECTOS: { v: EfectoUI; t: string }[] = [
+  { v: "cargo", t: "Te cobra" },
+  { v: "credito", t: "Te paga (crédito)" },
+  { v: "rebaja", t: "Rebaja por calidad" },
+  { v: "bonificacion", t: "Bonificación por calidad" },
+];
+
+/** Lo que cada operador te cobra, sin la merma común: gastos − créditos + rebajas − bonificaciones + mermas propias. */
+function teCobra(r: Resultado, a: Moneda): number {
+  let total = 0;
+  for (const l of r.lineas) {
+    if (l.id === ID_MERMA_COMUN) continue;
+    if (l.kg !== undefined) total += l.equivalenteMonetario ?? 0;
+    else if (l.importe !== null) {
+      if (l.efecto === "cargo" || l.efecto === "rebaja" || l.efecto === "impuesto") total += l.importe;
+      if (l.efecto === "credito" || l.efecto === "bonificacion") total -= l.importe;
+    }
+  }
+  return convertir(total, r.monedaCalculo, a, r.tipoCambio.arsPorUsd).toDecimalPlaces(2).toNumber();
+}
+
+function importeLinea(l: LineaResultado, r: Resultado, a: Moneda): string {
+  if (l.estado === "pendiente" || (l.importe === null && l.kg === undefined)) return "A confirmar";
+  const monto = l.kg !== undefined ? (l.equivalenteMonetario ?? 0) : (l.importe ?? 0);
+  const enVista = convertir(monto, r.monedaCalculo, a, r.tipoCambio.arsPorUsd).toNumber();
+  const signo = l.efecto === "credito" || l.efecto === "bonificacion" ? "+" : "−";
+  const kg = l.kg !== undefined ? `${fmt(l.kg, 0)} kg · ` : "";
+  return `${kg}${signo} ${simbolo(a)} ${fmt(enVista)}`;
+}
+
+export function App() {
+  const [estado, setEstado] = useState<Estado>(() => cargarGuardado() ?? ejemplo());
+  useEffect(() => guardar(estado), [estado]);
+
+  const setMerc = (p: Partial<MercaderiaUI>) => setEstado((e) => ({ ...e, mercaderia: { ...e.mercaderia, ...p } }));
+  const setOp = (id: string, p: Partial<OperadorUI>) =>
+    setEstado((e) => ({ ...e, operadores: e.operadores.map((o) => (o.id === id ? { ...o, ...p } : o)) }));
+  const setGasto = (opId: string, gId: string, p: Partial<GastoUI>) =>
+    setEstado((e) => ({
+      ...e,
+      operadores: e.operadores.map((o) =>
+        o.id === opId ? { ...o, gastos: o.gastos.map((g) => (g.id === gId ? { ...g, ...p } : g)) } : o,
+      ),
+    }));
+
+  const calculo = useMemo(() => {
+    const m = aMercaderia(estado.mercaderia);
+    if ("faltan" in m) return { aviso: `Completá en la mercadería: ${m.faltan.join(" y ")}.` } as const;
+    const comun = reglaMermaComun(estado.mercaderia);
+    const conds: Condicion[] = [];
+    const avisos: string[] = [];
+    for (const op of estado.operadores) {
+      const c = aCondicion(op, comun);
+      if ("falta" in c) {
+        avisos.push(`${op.nombre || "Un operador"}: falta el precio.`);
+        continue;
+      }
+      try {
+        validarCondicion(c);
+        conds.push(c);
+      } catch (err) {
+        avisos.push(`${op.nombre}: ${(err as Error).message}`);
+      }
+    }
+    if (conds.length === 0) return { aviso: avisos[0] ?? "Cargá al menos un operador con precio." } as const;
+    return { comp: comparar(m.mercaderia, conds, estado.monedaVista), avisos, kgEntregados: num(estado.mercaderia.kgEntregados)! };
+  }, [estado]);
+
+  const mon = estado.monedaVista;
+  const m = estado.mercaderia;
+
+  return (
+    <div className="pagina">
+      <header className="encabezado">
+        <div>
+          <h1>Comparador de condiciones comerciales</h1>
+          <p className="sub">Versión de prueba. Los datos quedan solo en este navegador.</p>
+        </div>
+        <div className="acciones">
+          <button className="sec" onClick={() => setEstado(ejemplo())}>Cargar ejemplo</button>
+          <button className="sec" onClick={() => setEstado(estadoVacio())}>Empezar de cero</button>
+        </div>
+      </header>
+
+      <div className="columnas">
+        <main className="carga">
+          <section className="tarjeta">
+            <h2>Mercadería</h2>
+            <p className="ayuda">La misma para todos los operadores.</p>
+            <div className="grilla">
+              <Campo etiqueta="Cultivo">
+                <select value={m.cultivo} onChange={(e) => setMerc({ cultivo: e.target.value })}>
+                  {["soja", "maíz", "trigo", "girasol", "sorgo", "cebada"].map((c) => <option key={c}>{c}</option>)}
+                </select>
+              </Campo>
+              <Campo etiqueta="Kilos entregados"><Num valor={m.kgEntregados} cambia={(v) => setMerc({ kgEntregados: v })} /></Campo>
+              <Campo etiqueta="Kilos recibidos (opcional)"><Num valor={m.kgRecepcionNeto} cambia={(v) => setMerc({ kgRecepcionNeto: v })} /></Campo>
+              <Campo etiqueta="Humedad (%)"><Num valor={m.humedadDestino} cambia={(v) => setMerc({ humedadDestino: v })} /></Campo>
+              <Campo etiqueta="Camiones"><Num valor={m.camiones} cambia={(v) => setMerc({ camiones: v })} /></Campo>
+              <Campo etiqueta="Tipo de cambio ($ por USD)"><Num valor={m.tc} cambia={(v) => setMerc({ tc: v })} /></Campo>
+              <Campo etiqueta="Fecha del tipo de cambio">
+                <input type="date" value={m.fecha} onChange={(e) => setMerc({ fecha: e.target.value })} />
+              </Campo>
+            </div>
+            <div className="bloque">
+              <h3>Merma por humedad común</h3>
+              <p className="ayuda">Se aplica igual a todos. Por eso no cuenta en lo que te cobra cada uno.</p>
+              <div className="grilla">
+                <Campo etiqueta="Cómo se calcula">
+                  <select value={m.mermaModo} onChange={(e) => setMerc({ mermaModo: e.target.value as MercaderiaUI["mermaModo"] })}>
+                    <option value="formula">Fórmula (secado a humedad base)</option>
+                    <option value="porcentaje">Porcentaje fijo</option>
+                    <option value="ninguna">Sin merma común</option>
+                  </select>
+                </Campo>
+                {m.mermaModo === "formula" && (
+                  <>
+                    <Campo etiqueta="Humedad base (%)"><Num valor={m.humedadFinal} cambia={(v) => setMerc({ humedadFinal: v })} /></Campo>
+                    <Campo etiqueta="Manipuleo (%)"><Num valor={m.manipuleo} cambia={(v) => setMerc({ manipuleo: v })} /></Campo>
+                  </>
+                )}
+                {m.mermaModo === "porcentaje" && (
+                  <Campo etiqueta="Merma (%)"><Num valor={m.mermaPct} cambia={(v) => setMerc({ mermaPct: v })} /></Campo>
+                )}
+              </div>
+              <p className="ayuda">La tabla oficial de la Cámara Arbitral se incorpora en la versión completa.</p>
+            </div>
+          </section>
+
+          {estado.operadores.map((op) => (
+            <section className="tarjeta" key={op.id}>
+              <div className="fila-titulo">
+                <input className="nombre" value={op.nombre} onChange={(e) => setOp(op.id, { nombre: e.target.value })} aria-label="Nombre del operador" />
+                <button className="peligro" onClick={() => setEstado((e) => ({ ...e, operadores: e.operadores.filter((o) => o.id !== op.id) }))}>Quitar</button>
+              </div>
+              <div className="grilla">
+                <Campo etiqueta="Precio">
+                  <div className="combo">
+                    <Num valor={op.precio} cambia={(v) => setOp(op.id, { precio: v })} />
+                    <select value={op.moneda} onChange={(e) => setOp(op.id, { moneda: e.target.value as Moneda })}>
+                      <option value="USD">USD</option>
+                      <option value="ARS">$</option>
+                    </select>
+                    <select value={op.unidad} onChange={(e) => setOp(op.id, { unidad: e.target.value as UnidadPeso })}>
+                      <option value="t">/ t</option>
+                      <option value="qq">/ qq</option>
+                      <option value="kg">/ kg</option>
+                    </select>
+                  </div>
+                </Campo>
+                <Campo etiqueta="Distancia (km)"><Num valor={op.distanciaKm} cambia={(v) => setOp(op.id, { distanciaKm: v })} /></Campo>
+                <Campo etiqueta="Días de almacenaje"><Num valor={op.diasAlmacenaje} cambia={(v) => setOp(op.id, { diasAlmacenaje: v })} /></Campo>
+              </div>
+
+              <h3>Gastos y condiciones</h3>
+              {op.gastos.length === 0 && <p className="ayuda">Sin gastos cargados.</p>}
+              {op.gastos.map((g) => (
+                <FilaGasto
+                  key={g.id}
+                  g={g}
+                  cambia={(p) => setGasto(op.id, g.id, p)}
+                  quitar={() => setOp(op.id, { gastos: op.gastos.filter((x) => x.id !== g.id) })}
+                />
+              ))}
+              <button className="sec" onClick={() => setOp(op.id, { gastos: [...op.gastos, gastoVacio()] })}>+ Agregar concepto</button>
+            </section>
+          ))}
+          <button className="principal" onClick={() => setEstado((e) => ({ ...e, operadores: [...e.operadores, operadorVacio(e.operadores.length + 1)] }))}>
+            + Agregar operador
+          </button>
+        </main>
+
+        <aside className="resultado">
+          <section className="tarjeta pegajosa">
+            <div className="fila-titulo">
+              <h2>Resultado</h2>
+              <div className="conmutador" role="group" aria-label="Moneda">
+                {(["USD", "ARS"] as Moneda[]).map((x) => (
+                  <button key={x} className={mon === x ? "activo" : ""} onClick={() => setEstado((e) => ({ ...e, monedaVista: x }))}>
+                    {x === "USD" ? "USD" : "Pesos"}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {"aviso" in calculo ? (
+              <p className="aviso">{calculo.aviso}</p>
+            ) : (
+              <Resultados comp={calculo.comp} avisos={calculo.avisos} mon={mon} kgEntregados={calculo.kgEntregados} />
+            )}
+          </section>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+function Resultados({ comp, avisos, mon, kgEntregados }: { comp: ReturnType<typeof comparar>; avisos: string[]; mon: Moneda; kgEntregados: number }) {
+  const t = kgEntregados / 1000;
+  const mejor = comp.resultados.find((r) => r.condicionId === comp.mejorId);
+  return (
+    <>
+      {mejor ? (
+        <p className="veredicto ok">
+          Te deja más: <strong>{mejor.nombre}</strong>, {simbolo(mon)} {fmt(mejor[mon].netoPorTonEntregada)} por tonelada entregada.
+        </p>
+      ) : (
+        <p className="veredicto pend">{comp.motivoSinMejor}</p>
+      )}
+      {avisos.map((a) => <p className="aviso" key={a}>{a}</p>)}
+
+      <div className="tabla-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Operador</th>
+              <th className="num">Te cobra por t</th>
+              <th className="num">Neto por t entregada</th>
+              <th className="num">Diferencia por t</th>
+            </tr>
+          </thead>
+          <tbody>
+            {comp.resultados.map((r) => (
+              <tr key={r.condicionId} className={r.condicionId === comp.mejorId ? "mejor" : ""}>
+                <td>
+                  {r.nombre}
+                  {!r.completo && <span className="etiqueta">Incompleto</span>}
+                </td>
+                <td className="num">{fmt(teCobra(r, mon) / t)}</td>
+                <td className="num fuerte">{fmt(r[mon].netoPorTonEntregada)}</td>
+                <td className="num">{r.posicion === 1 ? "—" : fmt(r.diferenciaPorTonVsMejor)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="ayuda">Valores en {mon === "USD" ? "dólares" : "pesos"}. "Te cobra" suma gastos, secada y mermas propias de cada operador, sin la merma común.</p>
+
+      <h3>Qué te cobra cada uno</h3>
+      {comp.resultados.map((r) => (
+        <details key={r.condicionId} className="detalle">
+          <summary>
+            <span>{r.nombre}</span>
+            <span className="num">{simbolo(mon)} {fmt(teCobra(r, mon))}</span>
+          </summary>
+          <ul>
+            <li className="linea base">
+              <span>Valor bruto ({fmt(r.kg.liquidable, 0)} kg liquidables)</span>
+              <span className="num">{simbolo(mon)} {fmt(r[mon].valorBruto)}</span>
+            </li>
+            {r.lineas.map((l) => (
+              <li key={l.id} className={`linea ${l.id === ID_MERMA_COMUN ? "comun" : ""} ${l.estado === "pendiente" || (l.importe === null && l.kg === undefined) ? "pend" : ""}`}>
+                <div>
+                  <span>{l.concepto}</span>
+                  <small>{l.detalle.replace(/(\d)\.(\d)/g, "$1,$2")}</small>
+                </div>
+                <span className="num">{importeLinea(l, r, mon)}</span>
+              </li>
+            ))}
+            <li className="linea total">
+              <span>Neto</span>
+              <span className="num">{simbolo(mon)} {fmt(r[mon].resultadoComercial)}</span>
+            </li>
+          </ul>
+          {r.pendientes.length > 0 && (
+            <p className="aviso">Falta confirmar: {r.pendientes.map((p) => `${p.concepto} (${p.motivo.toLowerCase()})`).join("; ")}.</p>
+          )}
+        </details>
+      ))}
+    </>
+  );
+}
+
+function FilaGasto({ g, cambia, quitar }: { g: GastoUI; cambia: (p: Partial<GastoUI>) => void; quitar: () => void }) {
+  return (
+    <div className={`gasto ${g.pendiente ? "pend" : ""}`}>
+      <div className="grilla">
+        <Campo etiqueta="Concepto">
+          <input value={g.concepto} placeholder="Ej.: comisión, flete, paritaria" onChange={(e) => cambia({ concepto: e.target.value })} />
+        </Campo>
+        <Campo etiqueta="Tipo">
+          <select value={g.clase} onChange={(e) => cambia({ clase: e.target.value as Clase })}>
+            {CLASES.map((c) => <option key={c.v} value={c.v}>{c.t}</option>)}
+          </select>
+        </Campo>
+        {(g.clase === "monto" || g.clase === "porcentaje") && (
+          <Campo etiqueta="Efecto">
+            <select value={g.efecto} onChange={(e) => cambia({ efecto: e.target.value as EfectoUI })}>
+              {EFECTOS.map((x) => <option key={x.v} value={x.v}>{x.t}</option>)}
+            </select>
+          </Campo>
+        )}
+
+        {g.clase === "porcentaje" && (
+          <>
+            <Campo etiqueta="Porcentaje (%)"><Num valor={g.valor} cambia={(v) => cambia({ valor: v })} /></Campo>
+            <Campo etiqueta="Sobre">
+              <select value={g.sobreValor} onChange={(e) => cambia({ sobreValor: e.target.value as GastoUI["sobreValor"] })}>
+                <option value="valor_bruto">valor bruto</option>
+                <option value="valor_ajustado">valor con bonificaciones y rebajas</option>
+              </select>
+            </Campo>
+          </>
+        )}
+
+        {g.clase === "monto" && (
+          <>
+            <Campo etiqueta="Importe">
+              <div className="combo">
+                <Num valor={g.valor} cambia={(v) => cambia({ valor: v })} />
+                <select value={g.moneda} onChange={(e) => cambia({ moneda: e.target.value as Moneda })}>
+                  <option value="USD">USD</option>
+                  <option value="ARS">$</option>
+                </select>
+              </div>
+            </Campo>
+            <Campo etiqueta="Unidad">
+              <select value={g.unidad} onChange={(e) => cambia({ unidad: e.target.value as UnidadCargo })}>
+                {UNIDADES.map((u) => <option key={u.v} value={u.v}>{u.t}</option>)}
+              </select>
+            </Campo>
+            {POR_PESO.includes(g.unidad) && (
+              <Campo etiqueta="Sobre">
+                <select value={g.sobreKg} onChange={(e) => cambia({ sobreKg: e.target.value as BaseKg })}>
+                  {BASES_KG.map((b) => <option key={b.v} value={b.v}>{b.t}</option>)}
+                </select>
+              </Campo>
+            )}
+            {POR_TIEMPO.includes(g.unidad) && (
+              <Campo etiqueta="Días libres"><Num valor={g.diasLibres} cambia={(v) => cambia({ diasLibres: v })} /></Campo>
+            )}
+          </>
+        )}
+
+        {g.clase === "secada" && (
+          <>
+            <Campo etiqueta="Tarifa por t y punto">
+              <div className="combo">
+                <Num valor={g.valor} cambia={(v) => cambia({ valor: v })} />
+                <select value={g.moneda} onChange={(e) => cambia({ moneda: e.target.value as Moneda })}>
+                  <option value="USD">USD</option>
+                  <option value="ARS">$</option>
+                </select>
+              </div>
+            </Campo>
+            <Campo etiqueta="Humedad base (%)"><Num valor={g.humedadBase} cambia={(v) => cambia({ humedadBase: v })} /></Campo>
+            <Campo etiqueta="Puntos libres"><Num valor={g.puntosLibres} cambia={(v) => cambia({ puntosLibres: v })} /></Campo>
+            <Campo etiqueta="Al superar los libres cobra">
+              <select value={g.modoSecada} onChange={(e) => cambia({ modoSecada: e.target.value as GastoUI["modoSecada"] })}>
+                <option value="excedente">solo el excedente</option>
+                <option value="todos_al_superar">todos los puntos</option>
+              </select>
+            </Campo>
+          </>
+        )}
+
+        {g.clase === "merma" && (
+          <Campo etiqueta="Merma (%)"><Num valor={g.valor} cambia={(v) => cambia({ valor: v })} /></Campo>
+        )}
+      </div>
+      <div className="pie-gasto">
+        <label className="check">
+          <input type="checkbox" checked={g.pendiente} onChange={(e) => cambia({ pendiente: e.target.checked })} />
+          A confirmar (no sé el valor)
+        </label>
+        <button className="enlace" onClick={quitar}>Quitar</button>
+      </div>
+    </div>
+  );
+}
+
+function Campo({ etiqueta, children }: { etiqueta: string; children: React.ReactNode }) {
+  return (
+    <label className="campo">
+      <span>{etiqueta}</span>
+      {children}
+    </label>
+  );
+}
+
+function Num({ valor, cambia }: { valor: string; cambia: (v: string) => void }) {
+  const invalido = valor.trim() !== "" && num(valor) === undefined;
+  return <input inputMode="decimal" value={valor} aria-invalid={invalido} onChange={(e) => cambia(e.target.value)} />;
+}
