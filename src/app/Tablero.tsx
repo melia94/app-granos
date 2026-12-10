@@ -10,6 +10,13 @@ const fmt = (n: number, dec = 2) =>
 const pct = (h: number) => `${fmt(h, 1)} %`;
 const simbolo = (m: Moneda) => (m === "USD" ? "USD" : "$");
 
+export interface DatoReferencia {
+  rotulo: string;
+  valor: string;
+  detalle: string;
+  manual?: boolean;
+}
+
 interface Props {
   comp: Comparacion;
   mercaderia: Mercaderia;
@@ -20,20 +27,40 @@ interface Props {
   humedad: number | undefined;
   rango: [number, number];
   cambiarHumedad: (h: string) => void;
+  /** Operadores cargados que no se pudieron evaluar (sin precio o con un error de configuración). */
+  noEvaluados: string[];
+  referencias: DatoReferencia[];
 }
 
 interface Punto {
   h: number;
   valores: Record<string, number>;
   lider: string | null;
+  /** El orden en esta humedad depende de datos pendientes. */
+  provisorio: boolean;
 }
 
-export function Tablero({ comp, mercaderia, condiciones, ordenIds, mon, humedad, rango, cambiarHumedad }: Props) {
+/** Si el resultado no es definitivo, por qué. Lista vacía = definitivo. */
+export function motivosProvisorio(comp: Comparacion, noEvaluados: string[]): string[] {
+  const m: string[] = [];
+  for (const r of comp.resultados.filter((x) => !x.completo)) {
+    m.push(`${r.nombre}: ${r.pendientes.map((p) => `${p.concepto.toLowerCase()} (${p.motivo.toLowerCase()})`).join("; ")}`);
+  }
+  if (noEvaluados.length) m.push(`Sin evaluar: ${noEvaluados.join(", ")}`);
+  if (m.length === 0 && !comp.mejorId && comp.resultados.length > 1) m.push("Las dos mejores alternativas empatan");
+  return m;
+}
+
+export function colorDe(ordenIds: string[], id: string): string {
+  return COLORES[Math.max(0, ordenIds.indexOf(id)) % COLORES.length]!;
+}
+
+export function Tablero({ comp, mercaderia, condiciones, ordenIds, mon, humedad, rango, cambiarHumedad, noEvaluados, referencias }: Props) {
   const [desde, hasta] = rango;
-  const color = (id: string) => COLORES[Math.max(0, ordenIds.indexOf(id)) % COLORES.length]!;
+  const color = (id: string) => colorDe(ordenIds, id);
   const nombre = (id: string) => condiciones.find((c) => c.id === id)?.nombre ?? id;
 
-  // Simulación: el mismo cálculo para cada décima de humedad del rango.
+  // Simulación: el mismo cálculo del motor para cada décima de humedad del rango.
   const puntos = useMemo<Punto[]>(() => {
     const out: Punto[] = [];
     const pasos = Math.round((hasta - desde) * 10);
@@ -42,19 +69,19 @@ export function Tablero({ comp, mercaderia, condiciones, ordenIds, mon, humedad,
       const c = comparar({ ...mercaderia, humedadDestino: h }, condiciones, mon);
       const valores: Record<string, number> = {};
       c.resultados.forEach((r) => (valores[r.condicionId] = r[mon].netoActualizadoPorTon));
-      out.push({ h, valores, lider: c.resultados[0]?.condicionId ?? null });
+      out.push({ h, valores, lider: c.resultados[0]?.condicionId ?? null, provisorio: c.mejorId === null || noEvaluados.length > 0 });
     }
     return out;
-  }, [mercaderia, condiciones, mon, desde, hasta]);
+  }, [mercaderia, condiciones, mon, desde, hasta, noEvaluados]);
 
-  // Tramos de humedad donde cambia el que más deja.
+  // Tramos de humedad donde cambia el que va primero.
   const tramos = useMemo(() => {
-    const t: { desde: number; hasta: number; lider: string }[] = [];
+    const t: { desde: number; hasta: number; lider: string; provisorio: boolean }[] = [];
     for (const p of puntos) {
       if (!p.lider) continue;
       const ult = t[t.length - 1];
-      if (ult && ult.lider === p.lider) ult.hasta = p.h;
-      else t.push({ desde: p.h, hasta: p.h, lider: p.lider });
+      if (ult && ult.lider === p.lider && ult.provisorio === p.provisorio) ult.hasta = p.h;
+      else t.push({ desde: p.h, hasta: p.h, lider: p.lider, provisorio: p.provisorio });
     }
     return t;
   }, [puntos]);
@@ -64,22 +91,42 @@ export function Tablero({ comp, mercaderia, condiciones, ordenIds, mon, humedad,
   const margenTon = primero && segundo ? primero[mon].netoActualizadoPorTon - segundo[mon].netoActualizadoPorTon : 0;
   const margenTotal = primero && segundo ? primero[mon].netoActualizado - segundo[mon].netoActualizado : 0;
   const incompletos = comp.resultados.filter((r) => !r.completo);
+  const motivos = motivosProvisorio(comp, noEvaluados);
+  const definitivo = motivos.length === 0 && comp.mejorId !== null;
+  const todosProvisorios = tramos.length > 0 && tramos.every((t) => t.provisorio);
+  const verbo = (prov: boolean) => (!prov ? "conviene" : todosProvisorios ? "va primero" : "va primero (provisorio)");
 
   return (
     <div className="tablero">
       {primero && (
-        <div className={`decision ${comp.mejorId ? "ok" : "pend"}`}>
-          <span className="rotulo">{comp.mejorId ? "Conviene" : "Por ahora va primero"}</span>
+        <div className={`decision ${definitivo ? "ok" : "pend"}`}>
+          <span className="rotulo">{definitivo ? "Mejor alternativa" : "Resultado provisorio · va primero"}</span>
           <strong className="ganador" style={{ borderColor: color(primero.condicionId) }}>{primero.nombre}</strong>
+          <div className="kpis">
+            <div>
+              <span>Neto por t entregada</span>
+              <strong>{simbolo(mon)} {fmt(primero[mon].netoActualizadoPorTon)}</strong>
+            </div>
+            <div>
+              <span>Neto total</span>
+              <strong>{simbolo(mon)} {fmt(primero[mon].netoActualizado, 0)}</strong>
+            </div>
+            <div>
+              <span>{segundo ? `Diferencia con ${segundo.nombre}` : "Diferencia con la segunda"}</span>
+              <strong>{segundo ? `${simbolo(mon)} ${fmt(margenTon)}/t · ${simbolo(mon)} ${fmt(margenTotal, 0)}` : "—"}</strong>
+            </div>
+          </div>
           {segundo ? (
-            <span className="margen">
-              {simbolo(mon)} {fmt(margenTon)} más por tonelada que {segundo.nombre} · {simbolo(mon)} {fmt(margenTotal, 0)} en total
+            <span className="colchon">
+              Un costo adicional de {simbolo(mon)} {fmt(margenTon)}/t eliminaría la ventaja de {primero.nombre}.
             </span>
           ) : (
-            <span className="margen">Cargá otro operador para comparar.</span>
+            <span className="colchon">Cargá otro operador para comparar.</span>
           )}
-          {!comp.mejorId && incompletos.length > 0 && (
-            <span className="nota">Falta confirmar conceptos en {incompletos.map((r) => r.nombre).join(", ")}: el orden puede cambiar.</span>
+          {!definitivo && (
+            <ul className="motivos">
+              {motivos.map((x) => <li key={x}>{x}</li>)}
+            </ul>
           )}
         </div>
       )}
@@ -99,18 +146,32 @@ export function Tablero({ comp, mercaderia, condiciones, ordenIds, mon, humedad,
       </div>
 
       <Grafico puntos={puntos} ids={comp.resultados.map((r) => r.condicionId)} color={color} nombre={nombre} mon={mon}
-        humedad={humedad} incompletos={new Set(incompletos.map((r) => r.condicionId))} />
+        humedad={humedad} incompletos={new Set(incompletos.map((r) => r.condicionId))} provisorio={!definitivo} />
 
       <p className="lectura">
+        {todosProvisorios && <strong>Provisorio: </strong>}
         {tramos.length === 1
-          ? `Entre ${pct(desde)} y ${pct(hasta)} de humedad siempre conviene ${nombre(tramos[0]!.lider)}.`
-          : tramos.map((t, i) => `${i === 0 ? "Hasta" : `de ${pct(t.desde)} a`} ${pct(t.hasta)} conviene ${nombre(t.lider)}`).join("; ") + "."}
+          ? `entre ${pct(desde)} y ${pct(hasta)} de humedad ${verbo(tramos[0]!.provisorio)} ${nombre(tramos[0]!.lider)}.`
+          : tramos.map((t, i) => `${i === 0 ? "hasta" : `de ${pct(t.desde)} a`} ${pct(t.hasta)} ${verbo(t.provisorio)} ${nombre(t.lider)}`).join("; ") + "."}
       </p>
+
+      <div className="referencias">
+        <h3>Datos de referencia usados</h3>
+        <ul>
+          {referencias.map((d) => (
+            <li key={d.rotulo}>
+              <span className="rot">{d.rotulo}</span>
+              <span className="val">{d.valor}{d.manual && <span className="etiqueta gris">Cargado a mano</span>}</span>
+              <small>{d.detalle}</small>
+            </li>
+          ))}
+        </ul>
+      </div>
     </div>
   );
 }
 
-function Grafico({ puntos, ids, color, nombre, mon, humedad, incompletos }: {
+function Grafico({ puntos, ids, color, nombre, mon, humedad, incompletos, provisorio }: {
   puntos: Punto[];
   ids: string[];
   color: (id: string) => string;
@@ -118,6 +179,7 @@ function Grafico({ puntos, ids, color, nombre, mon, humedad, incompletos }: {
   mon: Moneda;
   humedad: number | undefined;
   incompletos: Set<string>;
+  provisorio: boolean;
 }) {
   const ref = useRef<SVGSVGElement>(null);
   const caja = useRef<HTMLDivElement>(null);
@@ -157,7 +219,10 @@ function Grafico({ puntos, ids, color, nombre, mon, humedad, incompletos }: {
 
   return (
     <figure className="grafico">
-      <figcaption>Neto por tonelada entregada según la humedad ({mon === "USD" ? "USD" : "$"}/t)</figcaption>
+      <figcaption>
+        Neto por tonelada entregada según la humedad ({mon === "USD" ? "USD" : "$"}/t)
+        {provisorio && <span className="etiqueta">Provisorio</span>}
+      </figcaption>
       <div className="leyenda">
         {ids.map((id) => (
           <span key={id}>

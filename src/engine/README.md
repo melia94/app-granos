@@ -37,6 +37,8 @@ const comparacion = comparar(mercaderia, [condicionA, condicionB], "USD");
 
 - **Aritmética decimal** (decimal.js). Redondeo al cierre de cada concepto: importes a 2 decimales, kilos a 0 (configurables).
 - **Kilos y plata separados.** Una merma descuenta kilos; su equivalente monetario se informa, pero no se resta dos veces.
+- **Tres estados por concepto.** `confirmado` (se calcula; un cero escrito es cero), `pendiente` (dato desconocido, con `motivoPendiente`) y `no_aplica` (se muestra, no se calcula, no deja el resultado incompleto).
+- **Plazo de cobro.** Sin tasa ni días: no se considera. Tasa sin días, o días mayores que cero sin tasa: pendiente. Nunca se completa con cero.
 - **Pendiente no es cero.** Un concepto pendiente, o uno al que le falta un dato (humedad, camiones, distancia, días), deja el resultado como incompleto. El comparador no elige una mejor alternativa mientras haya pendientes.
 - **Sin dependencias circulares.** Una merma no puede usar kilos que todavía no existen; una bonificación no puede calcularse sobre el valor ajustado. Se rechazan con `ErrorDeConfiguracion`.
 - **Sin estándares inventados.** El motor no trae tablas de merma ni tarifas: se cargan desde fuentes verificadas.

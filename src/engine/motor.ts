@@ -207,9 +207,14 @@ export function calcular(merc: Mercaderia, cond: Condicion, opciones: OpcionesCa
       detalle: "",
     };
 
+    if (r.estado === "no_aplica") {
+      linea.detalle = "No aplica a esta operación.";
+      lineas.push(linea);
+      return;
+    }
     if (r.estado === "pendiente") {
-      linea.detalle = "Pendiente de confirmación: no se descontaron kilos.";
-      pendiente(r, "Concepto pendiente de confirmación");
+      linea.detalle = `${r.motivoPendiente ?? "Pendiente de confirmación"}: no se descontaron kilos.`;
+      pendiente(r, r.motivoPendiente ?? "Concepto pendiente de confirmación");
       lineas.push(linea);
       return;
     }
@@ -413,9 +418,14 @@ export function calcular(merc: Mercaderia, cond: Condicion, opciones: OpcionesCa
       importe: null,
       detalle: "",
     };
+    if (r.estado === "no_aplica") {
+      linea.detalle = "No aplica a esta operación.";
+      lineas.push(linea);
+      return;
+    }
     if (r.estado === "pendiente") {
-      linea.detalle = "Pendiente de confirmación: importe desconocido, no se considera cero.";
-      pendiente(r, "Concepto pendiente de confirmación");
+      linea.detalle = `${r.motivoPendiente ?? "Pendiente de confirmación"}: importe desconocido, no se considera cero.`;
+      pendiente(r, r.motivoPendiente ?? "Concepto pendiente de confirmación");
       lineas.push(linea);
       return;
     }
@@ -470,10 +480,25 @@ export function calcular(merc: Mercaderia, cond: Condicion, opciones: OpcionesCa
   const aCobrar = despuesImpuestos.minus(acumulado.retencion);
 
   // Plazo de cobro: interés simple con la tasa nominal anual de la mercadería.
-  const diasCobro = cond.diasCobro ?? 0;
-  if (diasCobro < 0) throw new ErrorDeConfiguracion("Los días de cobro no pueden ser negativos.");
-  const tasa = merc.tasaAnual !== undefined ? D(merc.tasaAnual) : CERO;
-  const factor = D(1).plus(tasa.div(100).mul(diasCobro).div(365));
+  // Un dato faltante nunca se reemplaza por cero: tasa sin días, o días (> 0) sin tasa, quedan pendientes.
+  const diasCobro = cond.diasCobro;
+  if (diasCobro !== undefined && diasCobro < 0) throw new ErrorDeConfiguracion("Los días de cobro no pueden ser negativos.");
+  const tasaInformada = merc.tasaAnual !== undefined;
+  let plazo: Resultado["plazo"] = "considerado";
+  let factor = D(1);
+  if (diasCobro === undefined && !tasaInformada) {
+    plazo = "no_considerado";
+  } else if (diasCobro === undefined) {
+    plazo = "pendiente";
+    pendientes.push({ id: "plazo-cobro", concepto: "Plazo de cobro", motivo: "Faltan los días de cobro" });
+  } else if (!tasaInformada) {
+    if (diasCobro > 0) {
+      plazo = "pendiente";
+      pendientes.push({ id: "plazo-cobro", concepto: "Plazo de cobro", motivo: "Falta la tasa anual para descontar el plazo" });
+    }
+  } else {
+    factor = D(1).plus(D(merc.tasaAnual as Numero).div(100).mul(diasCobro).div(365));
+  }
   const actualizado = resultadoComercial.div(factor);
   const costoFinanciero = resultadoComercial.minus(actualizado);
   const tEntregadas = entregado.div(1000);
@@ -541,7 +566,8 @@ export function calcular(merc: Mercaderia, cond: Condicion, opciones: OpcionesCa
     completo: pendientes.length === 0,
     pendientes,
     tipoCambio: { arsPorUsd: tc.toNumber(), fecha: merc.tipoCambio.fecha },
-    diasCobro,
+    diasCobro: diasCobro ?? null,
+    plazo,
     referencia,
   };
 }

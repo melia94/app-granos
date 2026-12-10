@@ -366,15 +366,49 @@ describe("plazo de cobro", () => {
     expect(r.USD.netoActualizadoPorTon).toBe(198.63);
   });
 
-  it("sin tasa o sin días, el actualizado es igual al nominal", () => {
-    expect(calcular(merc(), cond([], { diasCobro: 30 })).USD.netoActualizado).toBe(6000);
-    expect(calcular(merc({ tasaAnual: 36 }), cond([])).USD.costoFinanciero).toBe(0);
+  it("sin tasa ni días: el plazo no se considera y el resultado está completo", () => {
+    const r = calcular(merc(), cond([]));
+    expect(r.plazo).toBe("no_considerado");
+    expect(r.completo).toBe(true);
+    expect(r.USD.netoActualizado).toBe(6000);
+  });
+
+  it("días sin tasa queda pendiente, no se toma la tasa como cero", () => {
+    const r = calcular(merc(), cond([], { diasCobro: 30 }));
+    expect(r.plazo).toBe("pendiente");
+    expect(r.completo).toBe(false);
+    expect(r.pendientes[0]?.motivo).toBe("Falta la tasa anual para descontar el plazo");
+  });
+
+  it("tasa sin días queda pendiente, no se toman los días como cero", () => {
+    const r = calcular(merc({ tasaAnual: 36 }), cond([]));
+    expect(r.plazo).toBe("pendiente");
+    expect(r.pendientes[0]?.motivo).toBe("Faltan los días de cobro");
+  });
+
+  it("0 días informados con tasa: plazo considerado, sin costo", () => {
+    const r = calcular(merc({ tasaAnual: 36 }), cond([], { diasCobro: 0 }));
+    expect(r.plazo).toBe("considerado");
+    expect(r.completo).toBe(true);
+    expect(r.USD.costoFinanciero).toBe(0);
+  });
+
+  it("0 días sin tasa: no hace falta tasa", () => {
+    expect(calcular(merc(), cond([], { diasCobro: 0 })).completo).toBe(true);
+  });
+
+  it("costo financiero con precio en pesos: $ 6.000.000 a 30 días al 40 % = $ 190.981,43 de costo", () => {
+    // 6.000.000 / (1 + 0,40 × 30 / 365) = 6.000.000 / 1,0328767 = 5.809.018,57 → costo 190.981,43
+    const r = calcular(merc({ tasaAnual: 40 }), cond([], { diasCobro: 30, precio: { valor: 200000, moneda: "ARS", unidad: "t" } }));
+    expect(r.ARS.netoActualizado).toBe(5809018.57);
+    expect(r.ARS.costoFinanciero).toBe(190981.43);
+    expect(r.USD.costoFinanciero).toBe(190.98);
   });
 
   it("el comparador ordena por el neto actualizado", () => {
     // A: 200 a 60 días al 60 %: 6.000 / 1,0986 = 5.461,47 → 182,05/t. B: 195 en el día → 195/t
     const a = cond([], { id: "a", nombre: "Paga más, a 60 días", diasCobro: 60 });
-    const b = cond([], { id: "b", nombre: "Paga menos, en el día", precio: { valor: 195, moneda: "USD", unidad: "t" } });
+    const b = cond([], { id: "b", nombre: "Paga menos, en el día", diasCobro: 0, precio: { valor: 195, moneda: "USD", unidad: "t" } });
     const c = comparar(merc({ tasaAnual: 60 }), [a, b]);
     expect(c.mejorId).toBe("b");
   });
@@ -436,5 +470,35 @@ describe("tarifa CATAC", () => {
     expect(tarifaCatac(280, -10)).toBe(48404.76);
     expect(tarifaCatac(5)).toBe(9636.69); // 8.453,24 × 1,14
     expect(tarifaCatac(1501)).toBeUndefined();
+  });
+});
+
+describe("no aplica y motivo de pendiente", () => {
+  it("un concepto que no aplica no afecta el resultado ni lo deja incompleto", () => {
+    const r = calcular(merc(), cond([
+      { id: "x", concepto: "Almacenaje", estado: "no_aplica", tipo: "monto", efecto: "cargo", valor: 0, moneda: "USD", unidad: "fijo_operacion" },
+      { id: "m", concepto: "Merma volátil", estado: "no_aplica", tipo: "merma_porcentaje", porcentaje: 0 },
+    ]));
+    expect(r.completo).toBe(true);
+    expect(r.USD.resultadoComercial).toBe(6000);
+    expect(linea(r, "x").estado).toBe("no_aplica");
+    expect(linea(r, "x").importe).toBeNull();
+    expect(linea(r, "m").kg).toBeUndefined();
+  });
+
+  it("el motivo del pendiente llega al resultado", () => {
+    const r = calcular(merc({ humedadDestino: 16 }), cond([
+      { id: "s", concepto: "Secada", estado: "pendiente", motivoPendiente: "Faltan los puntos libres", tipo: "secada", humedadBase: 13.5, modo: "excedente", tramos: [{ desde: 13.5, valor: 2 }], moneda: "USD", unidad: "por_t_punto" },
+    ]));
+    expect(r.pendientes[0]?.motivo).toBe("Faltan los puntos libres");
+    expect(linea(r, "s").importe).toBeNull();
+  });
+
+  it("valor cero confirmado es cero, no pendiente", () => {
+    const r = calcular(merc(), cond([
+      { id: "c", concepto: "Comisión", estado: "confirmado", tipo: "porcentaje_valor", efecto: "cargo", porcentaje: 0, sobre: "valor_bruto" },
+    ]));
+    expect(linea(r, "c").importe).toBe(0);
+    expect(r.completo).toBe(true);
   });
 });

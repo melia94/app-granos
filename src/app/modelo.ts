@@ -33,6 +33,8 @@ export interface GastoUI {
   ajusteCatac: string;
   /** Viaje con tarifa propia en $/t (en lugar de CATAC). */
   tarifaPropia: boolean;
+  /** El concepto no corresponde a esta operación: se muestra pero no se calcula. */
+  noAplica: boolean;
 }
 
 export interface OperadorUI {
@@ -84,11 +86,24 @@ export const HUMEDAD_POR_CULTIVO: Record<string, { camara: string; rango: [numbe
 let contador = 0;
 export const nuevoId = (prefijo: string) => `${prefijo}-${Date.now().toString(36)}-${(contador++).toString(36)}`;
 
-/** Convierte texto a número aceptando coma decimal ("13,5", "1.234,5"). Vacío → undefined. */
-export function num(texto: string): number | undefined {
-  const t = texto.trim();
+/**
+ * Convierte texto a número con formato argentino. Vacío o inválido → undefined (nunca cero).
+ * - Con coma: la coma es decimal y los puntos son de miles ("560.000,50" → 560000.5; "13,5" → 13.5).
+ * - Sin coma, con grupos de tres dígitos separados por punto: miles ("560.000" → 560000; "1.500" → 1500).
+ * - Sin coma y con un punto que no forma grupos de miles: decimal ("13.5" → 13.5; "0.25" → 0.25).
+ */
+export function num(texto: string | undefined): number | undefined {
+  const t = (texto ?? "").trim().replace(/\s/g, "");
   if (t === "") return undefined;
-  const normal = t.includes(",") ? t.replace(/\./g, "").replace(",", ".") : t;
+  let normal: string;
+  if (t.includes(",")) {
+    if (!/^-?[\d.]*,\d*$/.test(t)) return undefined;
+    normal = t.replace(/\./g, "").replace(",", ".");
+  } else if (/^-?\d{1,3}(\.\d{3})+$/.test(t)) {
+    normal = t.replace(/\./g, "");
+  } else {
+    normal = t;
+  }
   const n = Number(normal);
   return Number.isFinite(n) ? n : undefined;
 }
@@ -105,14 +120,15 @@ export function gastoVacio(clase: Clase = "monto"): GastoUI {
     sobreValor: "valor_bruto",
     sobreKg: "recepcion_neto",
     pendiente: false,
-    humedadBase: "13,5",
-    puntosLibres: "0",
+    humedadBase: "",
+    puntosLibres: "",
     modoSecada: "excedente",
     diasLibres: "",
     etapaMerma: "otras",
     km: "",
     ajusteCatac: "0",
     tarifaPropia: false,
+    noAplica: false,
   };
 }
 
@@ -157,19 +173,53 @@ export function operadorVacio(n: number): OperadorUI {
   };
 }
 
-/** Traduce un gasto de la pantalla a una regla del motor. Valor vacío = pendiente, nunca cero. */
+const UNIDADES_CON_DIAS: UnidadCargo[] = ["por_dia", "por_t_dia", "por_t_mes"];
+
+/** Primer dato obligatorio que falta en un gasto, o undefined si está completo. */
+export function faltanteDe(g: GastoUI, kmOperador?: number): string | undefined {
+  switch (g.clase) {
+    case "porcentaje":
+      return num(g.valor) === undefined ? "Falta el porcentaje" : undefined;
+    case "merma":
+      return num(g.valor) === undefined ? "Falta el porcentaje de merma" : undefined;
+    case "secada":
+      if (num(g.valor) === undefined) return "Falta la tarifa de secada";
+      if (num(g.humedadBase) === undefined) return "Falta la humedad base de secada";
+      if (num(g.puntosLibres) === undefined) return "Faltan los puntos libres";
+      return undefined;
+    case "monto":
+      if (num(g.valor) === undefined) return "Falta el importe";
+      if (UNIDADES_CON_DIAS.includes(g.unidad) && num(g.diasLibres) === undefined) return "Faltan los días libres";
+      return undefined;
+    case "flete_catac": {
+      if (g.tarifaPropia) return num(g.valor) === undefined ? "Falta la tarifa por tonelada" : undefined;
+      const km = num(g.km) ?? kmOperador;
+      if (km === undefined) return "Faltan los km";
+      const ajuste = num(g.ajusteCatac);
+      if (ajuste === undefined) return "Falta el ajuste sobre CATAC";
+      if (tarifaCatac(km, ajuste) === undefined) return "Distancia fuera de la tabla CATAC (1 a 1.500 km)";
+      return undefined;
+    }
+  }
+}
+
+/**
+ * Traduce un gasto de la pantalla a una regla del motor.
+ * Nunca completa un dato vacío con un valor supuesto: si falta algo, la regla queda pendiente con su motivo.
+ */
 export function aRegla(g: GastoUI, kmOperador?: number): Regla {
-  const valor = num(g.valor);
-  const estado = g.pendiente || valor === undefined ? "pendiente" : "confirmado";
-  const v = valor ?? 0;
-  const base = { id: g.id, concepto: g.concepto.trim() || "Concepto sin nombre", estado } as const;
+  const falta = faltanteDe(g, kmOperador);
+  const estado = g.noAplica ? "no_aplica" : g.pendiente || falta ? "pendiente" : "confirmado";
+  const motivoPendiente = estado === "pendiente" ? (g.pendiente ? "Marcado a confirmar" : falta) : undefined;
+  const v = num(g.valor) ?? 0; // solo se usa si la regla está confirmada (valor presente)
+  const base = { id: g.id, concepto: g.concepto.trim() || "Concepto sin nombre", estado, motivoPendiente } as const;
   switch (g.clase) {
     case "porcentaje":
       return { ...base, tipo: "porcentaje_valor", efecto: g.efecto, porcentaje: v, sobre: g.sobreValor };
     case "merma":
       return { ...base, tipo: "merma_porcentaje", porcentaje: v, sobre: "remanente", etapa: g.etapaMerma };
     case "secada": {
-      const hb = num(g.humedadBase) ?? 13.5;
+      const hb = num(g.humedadBase) ?? 0;
       return {
         ...base,
         tipo: "secada",
@@ -183,13 +233,13 @@ export function aRegla(g: GastoUI, kmOperador?: number): Regla {
       };
     }
     case "flete_catac": {
+      const efecto = g.efecto === "credito" ? "credito" : "cargo";
       if (g.tarifaPropia) {
         return {
-          id: g.id,
+          ...base,
           concepto: `${g.concepto.trim() || "Flete"} (tarifa propia)`,
-          estado,
           tipo: "monto",
-          efecto: g.efecto === "credito" ? "credito" : "cargo",
+          efecto,
           valor: v,
           moneda: g.moneda,
           unidad: "por_t",
@@ -198,15 +248,14 @@ export function aRegla(g: GastoUI, kmOperador?: number): Regla {
         };
       }
       const km = num(g.km) ?? kmOperador;
-      const ajuste = num(g.ajusteCatac) ?? 0;
-      const tarifa = km !== undefined ? tarifaCatac(km, ajuste) : undefined;
-      const falta = km === undefined ? ", falta km" : tarifa === undefined ? ", fuera de la tabla" : `, ${km} km`;
+      const ajuste = num(g.ajusteCatac);
+      const tarifa = km !== undefined && ajuste !== undefined ? tarifaCatac(km, ajuste) : undefined;
+      const etiqueta = ajuste !== undefined ? etiquetaCatac(ajuste) : "CATAC";
       return {
-        id: g.id,
-        concepto: `${g.concepto.trim() || "Flete"} (${etiquetaCatac(ajuste)}${falta})`,
-        estado: g.pendiente || tarifa === undefined ? "pendiente" : "confirmado",
+        ...base,
+        concepto: `${g.concepto.trim() || "Flete"} (${etiqueta}${km !== undefined ? `, ${km} km` : ""})`,
         tipo: "monto",
-        efecto: g.efecto === "credito" ? "credito" : "cargo",
+        efecto,
         valor: tarifa ?? 0,
         moneda: "ARS",
         unidad: "por_t",
@@ -230,25 +279,31 @@ export function aRegla(g: GastoUI, kmOperador?: number): Regla {
 
 export function reglaMermaComun(m: MercaderiaUI): Regla | null {
   const tabla = tablaDe(m.cultivo);
+  const concepto = "Merma por humedad (común a todos)";
   if (m.mermaModo === "tabla_cac" && tabla) {
-    return { id: ID_MERMA_COMUN, concepto: "Merma por humedad (común a todos)", estado: "confirmado", ...tabla };
+    return { id: ID_MERMA_COMUN, concepto, estado: "confirmado", ...tabla };
   }
   if (m.mermaModo === "formula") {
+    const hf = num(m.humedadFinal);
+    const manip = num(m.manipuleo);
+    const falta = hf === undefined ? "Falta la humedad de condición Cámara" : manip === undefined ? "Falta el manipuleo" : undefined;
     return {
       id: ID_MERMA_COMUN,
-      concepto: "Merma por humedad (común a todos)",
-      estado: "confirmado",
+      concepto,
+      estado: falta ? "pendiente" : "confirmado",
+      motivoPendiente: falta,
       tipo: "merma_humedad_formula",
-      humedadFinal: num(m.humedadFinal) ?? 13.5,
-      manipuleo: num(m.manipuleo) ?? 0,
+      humedadFinal: hf ?? 0,
+      manipuleo: manip ?? 0,
     };
   }
   if (m.mermaModo === "porcentaje") {
     const p = num(m.mermaPct);
     return {
       id: ID_MERMA_COMUN,
-      concepto: "Merma por humedad (común a todos)",
+      concepto,
       estado: p === undefined ? "pendiente" : "confirmado",
+      motivoPendiente: p === undefined ? "Falta el porcentaje de merma común" : undefined,
       tipo: "merma_porcentaje",
       porcentaje: p ?? 0,
       etapa: "humedad",
@@ -389,4 +444,58 @@ export function normalizar(e: Estado): Estado {
       gastos: (o.gastos ?? []).map((g) => ({ ...gastoVacio(), ...g })),
     })),
   };
+}
+
+const fmtAR = (n: number) => new Intl.NumberFormat("es-AR", { maximumFractionDigits: 2 }).format(n);
+const sim = (m: Moneda) => (m === "USD" ? "USD" : "$");
+const UNIDAD_CORTA: Record<UnidadCargo, string> = {
+  por_t: "/t",
+  por_qq: "/qq",
+  por_kg: "/kg",
+  fijo_operacion: " fijo por operación",
+  por_camion: " por camión",
+  por_contrato: " por contrato",
+  por_km: "/km",
+  por_t_km: "/t·km",
+  por_dia: "/día",
+  por_t_dia: "/t·día",
+  por_t_mes: "/t·mes",
+};
+const EFECTO_CORTO: Record<string, string> = { credito: " · te paga", bonificacion: " · bonificación", rebaja: " · rebaja" };
+
+/** Resumen de una línea para el concepto cerrado, por ejemplo "1,5 % sobre valor bruto" o "CATAC −10 % · 15 km". */
+export function resumenGasto(g: GastoUI, kmOperador?: number): string {
+  const v = num(g.valor);
+  const val = (pre: string, suf: string) => (v === undefined ? "importe sin cargar" : `${pre}${fmtAR(v)}${suf}`);
+  const efecto = EFECTO_CORTO[g.efecto] ?? "";
+  switch (g.clase) {
+    case "porcentaje":
+      return `${val("", " %")} sobre ${g.sobreValor === "valor_bruto" ? "valor bruto" : "valor ajustado"}${efecto}`;
+    case "monto":
+      return `${val(`${sim(g.moneda)} `, UNIDAD_CORTA[g.unidad])}${efecto}`;
+    case "merma":
+      return `${val("", " %")} (${g.etapaMerma === "volatil" ? "volátil" : g.etapaMerma === "limpieza" ? "limpieza" : "manipuleo u otra"})`;
+    case "secada": {
+      const hb = num(g.humedadBase);
+      const pl = num(g.puntosLibres);
+      return [
+        val(`${sim(g.moneda)} `, "/t/punto"),
+        hb !== undefined ? `base ${fmtAR(hb)} %` : "base sin cargar",
+        pl !== undefined ? `${fmtAR(pl)} ${pl === 1 ? "punto libre" : "puntos libres"}` : "puntos libres sin cargar",
+        ...(g.modoSecada === "todos_al_superar" ? ["cobra todos al superar"] : []),
+      ].join(" · ");
+    }
+    case "flete_catac": {
+      const credito = g.efecto === "credito" ? " · te paga" : "";
+      if (g.tarifaPropia) return `${val(`${sim(g.moneda)} `, "/t")} (tarifa propia)${credito}`;
+      const ajuste = num(g.ajusteCatac);
+      const km = num(g.km) ?? kmOperador;
+      const tarifa = km !== undefined && ajuste !== undefined ? tarifaCatac(km, ajuste) : undefined;
+      return [
+        ajuste !== undefined ? etiquetaCatac(ajuste) : "CATAC, ajuste sin cargar",
+        km !== undefined ? `${fmtAR(km)} km` : "km sin cargar",
+        ...(tarifa !== undefined ? [`$ ${fmtAR(tarifa)}/t`] : []),
+      ].join(" · ") + credito;
+    }
+  }
 }

@@ -34,8 +34,11 @@ export type BaseKg =
 /** Bases monetarias: valor bruto (kg liquidables × precio) o valor ajustado por calidad. */
 export type BaseValor = "valor_bruto" | "valor_ajustado";
 
-/** Un concepto pendiente nunca se trata como cero: el resultado queda incompleto. */
-export type EstadoRegla = "confirmado" | "pendiente";
+/**
+ * confirmado: se calcula. pendiente: dato desconocido, nunca se trata como cero; el resultado queda incompleto.
+ * no_aplica: el concepto no corresponde a esta operación; se muestra pero no afecta el resultado.
+ */
+export type EstadoRegla = "confirmado" | "pendiente" | "no_aplica";
 
 /**
  * Efecto económico de una regla monetaria.
@@ -77,6 +80,8 @@ interface ReglaBase {
   orden?: number;
   categoria?: Categoria;
   nota?: string;
+  /** Por qué está pendiente (por ejemplo, "Faltan los puntos libres"). */
+  motivoPendiente?: string;
 }
 
 /** Merma porcentual de kilos (volátil, manipuleo, limpieza, contractual, etc.). */
@@ -215,7 +220,10 @@ export interface Condicion {
   reglas: Regla[];
   distanciaKm?: Numero;
   diasAlmacenaje?: number;
-  /** Días desde la entrega hasta el cobro. Por defecto 0. */
+  /**
+   * Días desde la entrega hasta el cobro. Sin informar: si hay tasa anual, el plazo queda pendiente;
+   * si tampoco hay tasa, el plazo no se considera.
+   */
   diasCobro?: number;
 }
 
@@ -293,7 +301,13 @@ export interface Resultado {
   completo: boolean;
   pendientes: { id: string; concepto: string; motivo: string }[];
   tipoCambio: { arsPorUsd: number; fecha: string };
-  diasCobro: number;
+  /** Días de cobro informados; null si no se informaron. */
+  diasCobro: number | null;
+  /**
+   * considerado: se descontó con tasa y días. no_considerado: sin tasa ni días, no se analiza el plazo.
+   * pendiente: falta la tasa o los días (figura en pendientes).
+   */
+  plazo: "considerado" | "no_considerado" | "pendiente";
   /** Presente solo si la mercadería tiene precio de referencia. */
   referencia?: Record<Moneda, BrechaReferencia>;
 }

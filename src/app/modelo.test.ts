@@ -1,0 +1,131 @@
+/** Pruebas de la traducción de la pantalla al motor. */
+import { describe, expect, it } from "vitest";
+import { calcular } from "../engine";
+import { aCondicion, aMercaderia, aRegla, ejemplo, faltanteDe, gastoAtajo, gastoVacio, num, reglaMermaComun, resumenGasto } from "./modelo";
+import type { GastoUI } from "./modelo";
+
+describe("números con formato argentino", () => {
+  it.each([
+    ["560.000,50", 560000.5],
+    ["560.000", 560000],
+    ["1.500", 1500],
+    ["1.234.567,89", 1234567.89],
+    ["13,5", 13.5],
+    ["13.5", 13.5],
+    ["0,25", 0.25],
+    ["0.25", 0.25],
+    ["-10", -10],
+    ["  1200 ", 1200],
+    ["0", 0],
+  ])("%s → %d", (texto, esperado) => {
+    expect(num(texto)).toBe(esperado);
+  });
+
+  it.each(["", "   ", "abc", "1,2,3", "12,5.3"])("'%s' no es un número: undefined, nunca cero", (texto) => {
+    expect(num(texto)).toBeUndefined();
+  });
+});
+
+describe("datos vacíos: pendiente, nunca un valor supuesto", () => {
+  const g = (p: Partial<GastoUI>): GastoUI => ({ ...gastoVacio(), concepto: "X", ...p });
+
+  it("secada sin puntos libres queda pendiente con su motivo", () => {
+    const r = aRegla(g({ clase: "secada", valor: "2", humedadBase: "13,5", puntosLibres: "" }));
+    expect(r.estado).toBe("pendiente");
+    expect(r.motivoPendiente).toBe("Faltan los puntos libres");
+  });
+
+  it("secada sin humedad base queda pendiente (antes se tomaba 13,5)", () => {
+    const r = aRegla(g({ clase: "secada", valor: "2", humedadBase: "", puntosLibres: "0" }));
+    expect(r.estado).toBe("pendiente");
+    expect(r.motivoPendiente).toBe("Falta la humedad base de secada");
+  });
+
+  it("secada con 0 puntos libres escritos es un cero real", () => {
+    expect(aRegla(g({ clase: "secada", valor: "2", humedadBase: "13,5", puntosLibres: "0" })).estado).toBe("confirmado");
+  });
+
+  it("almacenaje por t·mes sin días libres queda pendiente", () => {
+    expect(faltanteDe(g({ clase: "monto", valor: "1", unidad: "por_t_mes", diasLibres: "" }))).toBe("Faltan los días libres");
+  });
+
+  it("flete CATAC con ajuste 'otro %' vacío queda pendiente (antes se tomaba CATAC llena)", () => {
+    const r = aRegla(g({ clase: "flete_catac", km: "100", ajusteCatac: "" }));
+    expect(r.estado).toBe("pendiente");
+    expect(r.motivoPendiente).toBe("Falta el ajuste sobre CATAC");
+  });
+
+  it("flete sin km propios ni del operador queda pendiente", () => {
+    expect(aRegla(g({ clase: "flete_catac", ajusteCatac: "0" })).motivoPendiente).toBe("Faltan los km");
+  });
+
+  it("merma común por fórmula sin humedad de condición queda pendiente (antes se tomaba 13,5)", () => {
+    const r = reglaMermaComun({ ...ejemplo().mercaderia, mermaModo: "formula", humedadFinal: "", manipuleo: "0,25" });
+    expect(r?.estado).toBe("pendiente");
+  });
+
+  it("merma común por fórmula sin manipuleo queda pendiente (antes se tomaba 0)", () => {
+    const r = reglaMermaComun({ ...ejemplo().mercaderia, mermaModo: "formula", humedadFinal: "13,5", manipuleo: "" });
+    expect(r?.motivoPendiente).toBe("Falta el manipuleo");
+  });
+
+  it("'no aplica' se envía como no_aplica aunque falten datos", () => {
+    expect(aRegla(g({ clase: "monto", valor: "", noAplica: true })).estado).toBe("no_aplica");
+  });
+
+  it("días de cobro vacíos llegan al motor como no informados", () => {
+    const op = { ...ejemplo().operadores[0]!, diasCobro: "" };
+    const c = aCondicion(op, null);
+    expect("falta" in c ? null : c.diasCobro).toBeUndefined();
+  });
+
+  it("tasa vacía llega al motor como no informada", () => {
+    const m = aMercaderia({ ...ejemplo().mercaderia, tasaAnual: "" });
+    expect("faltan" in m ? null : m.mercaderia.tasaAnual).toBeUndefined();
+  });
+});
+
+describe("flete y contraflete CATAC desde la pantalla", () => {
+  const merc = { cultivo: "soja", kgEntregados: 30000, tipoCambio: { arsPorUsd: 1000, fecha: "2026-12-10" } };
+  const precio = { valor: 200000, moneda: "ARS" as const, unidad: "t" as const };
+
+  it("flete CATAC −10 % a 15 km: $ 9.730,44/t × 30 t entregadas = $ 291.913,20", () => {
+    const flete = { ...gastoAtajo("flete", "13,5"), ajusteCatac: "-10", km: "15" };
+    const r = calcular(merc, { id: "a", nombre: "A", precio, reglas: [aRegla(flete)] });
+    expect(r.lineas[0]?.importe).toBe(291913.2);
+    expect(r.ARS.resultadoComercial).toBe(6000000 - 291913.2);
+  });
+
+  it("contraflete como crédito suma; como cargo resta (CATAC llena 40 km = $ 16.356,13/t)", () => {
+    const base = { ...gastoAtajo("contraflete", "13,5"), ajusteCatac: "0", km: "40" };
+    const credito = calcular(merc, { id: "a", nombre: "A", precio, reglas: [aRegla({ ...base, efecto: "credito" })] });
+    const cargo = calcular(merc, { id: "a", nombre: "A", precio, reglas: [aRegla(base)] });
+    expect(credito.ARS.resultadoComercial).toBe(6000000 + 490683.9);
+    expect(cargo.ARS.resultadoComercial).toBe(6000000 - 490683.9);
+  });
+
+  it("el flete usa los km del operador si el concepto no tiene km propios", () => {
+    const flete = { ...gastoAtajo("flete", "13,5"), ajusteCatac: "0" };
+    expect(aRegla(flete, 40).estado).toBe("confirmado");
+  });
+
+  it("tarifa propia: $ 20.000/t × 30 t = $ 600.000", () => {
+    const flete = { ...gastoAtajo("flete", "13,5"), tarifaPropia: true, valor: "20.000", moneda: "ARS" as const };
+    const r = calcular(merc, { id: "a", nombre: "A", precio, reglas: [aRegla(flete)] });
+    expect(r.lineas[0]?.importe).toBe(600000);
+  });
+});
+
+describe("resumen de conceptos cerrados", () => {
+  const g = (p: Partial<GastoUI>): GastoUI => ({ ...gastoVacio(), concepto: "X", ...p });
+  it.each([
+    [g({ clase: "porcentaje", valor: "1,5" }), "1,5 % sobre valor bruto"],
+    [g({ clase: "monto", valor: "1200", moneda: "ARS", unidad: "por_t" }), "$ 1.200/t"],
+    [g({ clase: "secada", valor: "2", humedadBase: "13,5", puntosLibres: "0" }), "USD 2/t/punto · base 13,5 % · 0 puntos libres"],
+    [g({ clase: "flete_catac", ajusteCatac: "-10", km: "15" }), "CATAC −10 % · 15 km · $ 9.730,44/t"],
+    [g({ clase: "flete_catac", ajusteCatac: "0", km: "40", efecto: "credito" }), "CATAC llena · 40 km · $ 16.356,13/t · te paga"],
+    [g({ clase: "monto", valor: "" }), "importe sin cargar"],
+  ])("%#", (gasto, esperado) => {
+    expect(resumenGasto(gasto)).toBe(esperado);
+  });
+});

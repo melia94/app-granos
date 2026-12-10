@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { CATAC_VIGENTE, comparar, convertir, PIZARRA_ROSARIO, tarifaCatac, validarCondicion } from "../engine";
-import { Tablero } from "./Tablero";
+import { Cascada } from "./Cascada";
+import { colorDe, motivosProvisorio, Tablero } from "./Tablero";
+import type { DatoReferencia } from "./Tablero";
 import type { BaseKg, Condicion, LineaResultado, Moneda, Resultado, UnidadCargo, UnidadPeso } from "../engine";
 import {
   aCondicion,
@@ -13,8 +15,10 @@ import {
   gastoAtajo,
   ID_MERMA_COMUN,
   normalizar,
+  faltanteDe,
   num,
   operadorVacio,
+  resumenGasto,
   reglaMermaComun,
   tablaDe,
 } from "./modelo";
@@ -103,6 +107,7 @@ function teCobra(r: Resultado, a: Moneda): number {
 }
 
 function importeLinea(l: LineaResultado, r: Resultado, a: Moneda): string {
+  if (l.estado === "no_aplica") return "No aplica";
   if (l.estado === "pendiente" || (l.importe === null && l.kg === undefined)) return "A confirmar";
   const monto = l.kg !== undefined ? (l.equivalenteMonetario ?? 0) : (l.importe ?? 0);
   const enVista = convertir(monto, r.monedaCalculo, a, r.tipoCambio.arsPorUsd).toNumber();
@@ -113,6 +118,14 @@ function importeLinea(l: LineaResultado, r: Resultado, a: Moneda): string {
 
 export function App() {
   const [estado, setEstado] = useState<Estado>(() => cargarGuardado() ?? ejemplo());
+  const [abiertos, setAbiertos] = useState<Set<string>>(() => new Set());
+  const alternarGasto = (id: string, abierto: boolean) =>
+    setAbiertos((a) => {
+      const n = new Set(a);
+      if (abierto) n.add(id);
+      else n.delete(id);
+      return n;
+    });
   useEffect(() => guardar(estado), [estado]);
 
   const setMerc = (p: Partial<MercaderiaUI>) => setEstado((e) => ({ ...e, mercaderia: { ...e.mercaderia, ...p } }));
@@ -132,22 +145,27 @@ export function App() {
     const comun = reglaMermaComun(estado.mercaderia);
     const conds: Condicion[] = [];
     const avisos: string[] = [];
+    const noEvaluados: string[] = [];
     for (const op of estado.operadores) {
       const c = aCondicion(op, comun);
       if ("falta" in c) {
-        avisos.push(`${op.nombre || "Un operador"}: falta el precio.`);
+        avisos.push(`${op.nombre || "Un operador"}: falta el precio, no se pudo evaluar.`);
+        noEvaluados.push(op.nombre || "Un operador");
         continue;
       }
       try {
         validarCondicion(c);
         conds.push(c);
       } catch (err) {
-        avisos.push(`${op.nombre}: ${(err as Error).message}`);
+        avisos.push(`${op.nombre}: ${(err as Error).message} No se pudo evaluar.`);
+        noEvaluados.push(op.nombre);
       }
     }
     if (conds.length === 0) return { aviso: avisos[0] ?? "Cargá al menos un operador con precio." } as const;
-    return { comp: comparar(m.mercaderia, conds, estado.monedaVista), avisos, kgEntregados: num(estado.mercaderia.kgEntregados)!, mercaderia: m.mercaderia, conds };
+    return { comp: comparar(m.mercaderia, conds, estado.monedaVista), avisos, noEvaluados, kgEntregados: num(estado.mercaderia.kgEntregados)!, mercaderia: m.mercaderia, conds };
   }, [estado]);
+
+  const referencias = useMemo(() => datosDeReferencia(estado), [estado]);
 
   const mon = estado.monedaVista;
   const m = estado.mercaderia;
@@ -218,7 +236,7 @@ export function App() {
                   </button>
                 </div>
               )}
-              <Campo etiqueta="Tasa anual para el plazo (%)"><Num valor={m.tasaAnual} cambia={(v) => setMerc({ tasaAnual: v })} /></Campo>
+              <Campo etiqueta="Tasa anual para el plazo (%)"><Num valor={m.tasaAnual} placeholder="sin tasa: no se analiza el plazo" cambia={(v) => setMerc({ tasaAnual: v })} /></Campo>
             </div>
             <div className="bloque">
               <h3>Merma por humedad común</h3>
@@ -272,7 +290,7 @@ export function App() {
                   </div>
                 </Campo>
                 <Campo etiqueta="Distancia (km)"><Num valor={op.distanciaKm} cambia={(v) => setOp(op.id, { distanciaKm: v })} /></Campo>
-                <Campo etiqueta="Días de cobro"><Num valor={op.diasCobro} cambia={(v) => setOp(op.id, { diasCobro: v })} /></Campo>
+                <Campo etiqueta="Días de cobro"><Num valor={op.diasCobro} placeholder="sin informar" cambia={(v) => setOp(op.id, { diasCobro: v })} /></Campo>
                 <Campo etiqueta="Días de almacenaje"><Num valor={op.diasAlmacenaje} cambia={(v) => setOp(op.id, { diasAlmacenaje: v })} /></Campo>
               </div>
 
@@ -283,6 +301,8 @@ export function App() {
                   key={g.id}
                   g={g}
                   kmOperador={op.distanciaKm}
+                  abierto={abiertos.has(g.id)}
+                  alternar={(a) => alternarGasto(g.id, a)}
                   cambia={(p) => setGasto(op.id, g.id, p)}
                   quitar={() => setOp(op.id, { gastos: op.gastos.filter((x) => x.id !== g.id) })}
                 />
@@ -290,7 +310,11 @@ export function App() {
               <div className="atajos">
                 <span>Agregar:</span>
                 {ATAJOS.map((x) => (
-                  <button key={x.a} className="sec chico" onClick={() => setOp(op.id, { gastos: [...op.gastos, gastoAtajo(x.a, m.humedadFinal)] })}>
+                  <button key={x.a} className="sec chico" onClick={() => {
+                    const nuevo = gastoAtajo(x.a, m.humedadFinal);
+                    setOp(op.id, { gastos: [...op.gastos, nuevo] });
+                    alternarGasto(nuevo.id, true);
+                  }}>
                     + {x.t}
                   </button>
                 ))}
@@ -328,8 +352,17 @@ export function App() {
                   humedad={num(m.humedadDestino)}
                   rango={(HUMEDAD_POR_CULTIVO[m.cultivo] ?? HUMEDAD_POR_CULTIVO.soja!).rango}
                   cambiarHumedad={(h) => setMerc({ humedadDestino: h })}
+                  noEvaluados={calculo.noEvaluados}
+                  referencias={referencias}
                 />
-                <Resultados comp={calculo.comp} avisos={calculo.avisos} mon={mon} kgEntregados={calculo.kgEntregados} />
+                <Resultados
+                  comp={calculo.comp}
+                  avisos={calculo.avisos}
+                  mon={mon}
+                  kgEntregados={calculo.kgEntregados}
+                  ordenIds={estado.operadores.map((o) => o.id)}
+                  definitivo={motivosProvisorio(calculo.comp, calculo.noEvaluados).length === 0 && calculo.comp.mejorId !== null}
+                />
               </>
             )}
           </section>
@@ -339,7 +372,15 @@ export function App() {
   );
 }
 
-function Resultados({ comp, avisos, mon, kgEntregados }: { comp: ReturnType<typeof comparar>; avisos: string[]; mon: Moneda; kgEntregados: number }) {
+function Resultados({ comp, avisos, mon, kgEntregados, ordenIds, definitivo }: {
+  comp: ReturnType<typeof comparar>;
+  avisos: string[];
+  mon: Moneda;
+  kgEntregados: number;
+  ordenIds: string[];
+  definitivo: boolean;
+}) {
+  const punto = (id: string) => <i className="punto" style={{ background: colorDe(ordenIds, id) }} />;
   const t = kgEntregados / 1000;
   const conRef = comp.resultados.some((r) => r.referencia);
   return (
@@ -359,9 +400,10 @@ function Resultados({ comp, avisos, mon, kgEntregados }: { comp: ReturnType<type
           </thead>
           <tbody>
             {comp.resultados.map((r) => (
-              <tr key={r.condicionId} className={r.condicionId === comp.mejorId ? "mejor" : ""}>
+              <tr key={r.condicionId} className={definitivo && r.condicionId === comp.mejorId ? "mejor" : ""}>
                 <td>
-                  {r.nombre}
+                  {punto(r.condicionId)}{r.nombre}
+                  {!definitivo && r.posicion === 1 && <span className="etiqueta">Provisorio</span>}
                   {!r.completo && <span className="etiqueta">Incompleto</span>}
                 </td>
                 <td className="num">{fmt(teCobra(r, mon) / t)}</td>
@@ -378,6 +420,7 @@ function Resultados({ comp, avisos, mon, kgEntregados }: { comp: ReturnType<type
       {conRef && (
         <>
           <h3>Dónde se va la diferencia con la pizarra</h3>
+          <Cascada resultados={comp.resultados.filter((r) => r.referencia)} mon={mon} color={(id) => colorDe(ordenIds, id)} />
           <div className="tabla-scroll">
             <table>
               <thead>
@@ -395,7 +438,7 @@ function Resultados({ comp, avisos, mon, kgEntregados }: { comp: ReturnType<type
                   const b = r.referencia![mon];
                   return (
                     <tr key={r.condicionId}>
-                      <td>{r.nombre}</td>
+                      <td>{punto(r.condicionId)}{r.nombre}</td>
                       <td className="num">{fmt(b.precio)}</td>
                       <td className="num">{fmt(b.mermas)}</td>
                       <td className="num">{fmt(b.gastos)}</td>
@@ -418,7 +461,7 @@ function Resultados({ comp, avisos, mon, kgEntregados }: { comp: ReturnType<type
       {comp.resultados.map((r) => (
         <details key={r.condicionId} className="detalle">
           <summary>
-            <span>{r.nombre}</span>
+            <span>{punto(r.condicionId)}{r.nombre}</span>
             <span className="num">{simbolo(mon)} {fmt(teCobra(r, mon))}</span>
           </summary>
           <ul>
@@ -427,7 +470,7 @@ function Resultados({ comp, avisos, mon, kgEntregados }: { comp: ReturnType<type
               <span className="num">{simbolo(mon)} {fmt(r[mon].valorBruto)}</span>
             </li>
             {r.lineas.map((l) => (
-              <li key={l.id} className={`linea ${l.id === ID_MERMA_COMUN ? "comun" : ""} ${l.estado === "pendiente" || (l.importe === null && l.kg === undefined) ? "pend" : ""}`}>
+              <li key={l.id} className={`linea ${l.id === ID_MERMA_COMUN ? "comun" : ""} ${l.estado === "no_aplica" ? "na" : l.estado === "pendiente" || (l.importe === null && l.kg === undefined) ? "pend" : ""}`}>
                 <div>
                   <span>{l.concepto}</span>
                   <small>{l.detalle.replace(/(\d)\.(\d)/g, "$1,$2")}</small>
@@ -461,13 +504,34 @@ function Resultados({ comp, avisos, mon, kgEntregados }: { comp: ReturnType<type
   );
 }
 
-function FilaGasto({ g, kmOperador, cambia, quitar }: { g: GastoUI; kmOperador: string; cambia: (p: Partial<GastoUI>) => void; quitar: () => void }) {
+function FilaGasto({ g, kmOperador, abierto, alternar, cambia, quitar }: {
+  g: GastoUI;
+  kmOperador: string;
+  abierto: boolean;
+  alternar: (abierto: boolean) => void;
+  cambia: (p: Partial<GastoUI>) => void;
+  quitar: () => void;
+}) {
   const kmFlete = num(g.km) ?? num(kmOperador);
-  const ajuste = num(g.ajusteCatac) ?? 0;
-  const tarifa = g.clase === "flete_catac" && !g.tarifaPropia && kmFlete !== undefined ? tarifaCatac(kmFlete, ajuste) : undefined;
+  const ajuste = num(g.ajusteCatac);
+  const tarifa = g.clase === "flete_catac" && !g.tarifaPropia && kmFlete !== undefined && ajuste !== undefined ? tarifaCatac(kmFlete, ajuste) : undefined;
   const ajusteFijo = ["0", "-10", "-15"].includes(g.ajusteCatac);
+  const faltante = faltanteDe(g, num(kmOperador));
+  const pendiente = !g.noAplica && (g.pendiente || faltante !== undefined);
   return (
-    <div className={`gasto ${g.pendiente ? "pend" : ""}`}>
+    <details
+      className={`gasto ${g.noAplica ? "na" : pendiente ? "pend" : ""}`}
+      open={abierto}
+      onToggle={(e) => {
+        const o = (e.currentTarget as HTMLDetailsElement).open;
+        if (o !== abierto) alternar(o);
+      }}
+    >
+      <summary className="resumen-gasto">
+        <span className="nombre-gasto">{g.concepto.trim() || "Concepto sin nombre"}</span>
+        <span className="detalle-gasto">{resumenGasto(g, num(kmOperador))}</span>
+        {g.noAplica ? <span className="etiqueta gris">No aplica</span> : pendiente ? <span className="etiqueta">A confirmar</span> : null}
+      </summary>
       <div className="grilla">
         <Campo etiqueta="Concepto">
           <input value={g.concepto} placeholder="Ej.: comisión, flete, paritaria" onChange={(e) => cambia({ concepto: e.target.value })} />
@@ -595,11 +659,13 @@ function FilaGasto({ g, kmOperador, cambia, quitar }: { g: GastoUI; kmOperador: 
             <p className="ayuda tarifa">
               {g.tarifaPropia
                 ? "Tarifa negociada, por tonelada entregada."
-                : tarifa !== undefined
+                : tarifa !== undefined && ajuste !== undefined
                 ? `${etiquetaCatac(ajuste)}: $ ${fmt(tarifa)} por t (${CATAC_VIGENTE.nombre}).`
                 : kmFlete === undefined
                   ? "Cargá los km acá o en la distancia del operador."
-                  : "Distancia fuera de la tabla CATAC (1 a 1.500 km)."}
+                  : ajuste === undefined
+                    ? "Cargá el ajuste sobre CATAC en %."
+                    : "Distancia fuera de la tabla CATAC (1 a 1.500 km)."}
             </p>
           </>
         )}
@@ -617,14 +683,24 @@ function FilaGasto({ g, kmOperador, cambia, quitar }: { g: GastoUI; kmOperador: 
           </>
         )}
       </div>
+      {!g.noAplica && (g.pendiente || faltante) && (
+        <p className="aviso">{g.pendiente ? "Marcado a confirmar: no se cuenta como cero." : `${faltante}: queda a confirmar, no se cuenta como cero.`}</p>
+      )}
       <div className="pie-gasto">
         <label className="check">
-          <input type="checkbox" checked={g.pendiente} onChange={(e) => cambia({ pendiente: e.target.checked })} />
-          A confirmar (no sé el valor)
+          Estado
+          <select
+            value={g.noAplica ? "na" : g.pendiente ? "pend" : "ok"}
+            onChange={(e) => cambia({ pendiente: e.target.value === "pend", noAplica: e.target.value === "na" })}
+          >
+            <option value="ok">Cargado</option>
+            <option value="pend">A confirmar</option>
+            <option value="na">No aplica</option>
+          </select>
         </label>
         <button className="enlace" onClick={quitar}>Quitar</button>
       </div>
-    </div>
+    </details>
   );
 }
 
@@ -637,7 +713,71 @@ function Campo({ etiqueta, ancho, children }: { etiqueta: string; ancho?: boolea
   );
 }
 
-function Num({ valor, cambia }: { valor: string; cambia: (v: string) => void }) {
+function Num({ valor, cambia, placeholder }: { valor: string; cambia: (v: string) => void; placeholder?: string }) {
   const invalido = valor.trim() !== "" && num(valor) === undefined;
-  return <input inputMode="decimal" value={valor} aria-invalid={invalido} onChange={(e) => cambia(e.target.value)} />;
+  return <input inputMode="decimal" value={valor} placeholder={placeholder} aria-invalid={invalido} onChange={(e) => cambia(e.target.value)} />;
+}
+
+/** Datos de referencia usados en el cálculo, con fecha, fuente y si se cargaron a mano. */
+function datosDeReferencia(e: Estado): DatoReferencia[] {
+  const m = e.mercaderia;
+  const out: DatoReferencia[] = [];
+  const preset = PIZARRA_ROSARIO.precios[m.cultivo];
+  const ref = num(m.refValor);
+  const fechaPiz = fechaCorta(PIZARRA_ROSARIO.fecha);
+  if (ref === undefined) {
+    out.push({ rotulo: "Pizarra", valor: "Sin pizarra", detalle: "Cargala para ver la brecha y la cascada por operador." });
+  } else {
+    const esPreset = preset !== undefined && m.refMoneda === "ARS" && m.refUnidad === "t" && ref === preset;
+    out.push({
+      rotulo: "Pizarra",
+      valor: `${m.refMoneda === "USD" ? "USD" : "$"} ${fmt(ref, ref % 1 ? 2 : 0)}/${m.refUnidad} (${m.cultivo})`,
+      detalle: esPreset
+        ? `Mercado de Rosario, ${PIZARRA_ROSARIO.fuente}, ${fechaPiz}. Fuente: Bolsa de Comercio de Rosario.`
+        : `Valor modificado.${preset !== undefined ? ` La pizarra de Rosario del ${fechaPiz} es $ ${fmt(preset, 0)}/t; podés restaurarla con el botón.` : ""}`,
+      manual: !esPreset,
+    });
+  }
+  const tc = num(m.tc);
+  out.push({
+    rotulo: "Tipo de cambio",
+    valor: tc !== undefined ? `$ ${fmt(tc)} por USD` : "Sin cargar",
+    detalle: `Al ${m.fecha ? fechaCorta(m.fecha) : "—"}. No hay valor precargado: lo cargás vos.`,
+    manual: true,
+  });
+  const usaCatac = e.operadores.some((o) => o.gastos.some((g) => g.clase === "flete_catac" && !g.tarifaPropia && !g.noAplica));
+  if (usaCatac) {
+    out.push({
+      rotulo: "Tarifa CATAC",
+      valor: CATAC_VIGENTE.nombre,
+      detalle: "Vigente desde abril 2026: cuadro del 31/01/2026 + 14 % comunicado por CATAC. Fuente: CATAC. Los ajustes y las tarifas propias se cargan en cada viaje sin cambiar la tabla.",
+    });
+  }
+  const tabla = tablaDe(m.cultivo);
+  out.push({
+    rotulo: "Merma por humedad",
+    valor:
+      m.mermaModo === "tabla_cac" && tabla
+        ? "Tabla oficial"
+        : m.mermaModo === "formula"
+          ? "Fórmula de secado"
+          : m.mermaModo === "porcentaje"
+            ? "Porcentaje fijo"
+            : "Sin merma común",
+    detalle:
+      m.mermaModo === "tabla_cac" && tabla
+        ? `${tabla.fuente}, más ${String(tabla.manipuleo).replace(".", ",")} % de manipuleo.`
+        : m.mermaModo === "formula"
+          ? "(humedad − condición) / (100 − condición) × 100 + manipuleo. Cargada por vos."
+          : "Cargada por vos.",
+    manual: !(m.mermaModo === "tabla_cac" && tabla),
+  });
+  const tasa = num(m.tasaAnual);
+  out.push({
+    rotulo: "Tasa para el plazo",
+    valor: tasa !== undefined ? `${fmt(tasa)} % anual` : "Sin tasa",
+    detalle: tasa !== undefined ? "Cargada por vos. Interés simple sobre los días de cobro de cada operador." : "El plazo de cobro no se analiza.",
+    manual: tasa !== undefined,
+  });
+  return out;
 }
