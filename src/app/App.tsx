@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
-import { comparar, convertir, validarCondicion } from "../engine";
+import { CATAC_VIGENTE, comparar, convertir, PIZARRA_ROSARIO, tarifaCatac, validarCondicion } from "../engine";
 import type { BaseKg, Condicion, LineaResultado, Moneda, Resultado, UnidadCargo, UnidadPeso } from "../engine";
 import {
   aCondicion,
   aMercaderia,
   ejemplo,
   estadoVacio,
-  gastoVacio,
+  etiquetaCatac,
+  gastoAtajo,
   ID_MERMA_COMUN,
   normalizar,
   num,
@@ -14,7 +15,7 @@ import {
   reglaMermaComun,
   tablaDe,
 } from "./modelo";
-import type { Clase, EfectoUI, Estado, GastoUI, MercaderiaUI, OperadorUI } from "./modelo";
+import type { Atajo, Clase, EfectoUI, Estado, GastoUI, MercaderiaUI, OperadorUI } from "./modelo";
 
 const CLAVE = "comparador-granos-v1";
 
@@ -66,7 +67,17 @@ const CLASES: { v: Clase; t: string }[] = [
   { v: "porcentaje", t: "% sobre el valor" },
   { v: "secada", t: "Secada" },
   { v: "merma", t: "Merma de kilos" },
+  { v: "flete_catac", t: "Flete por km (CATAC)" },
 ];
+const ATAJOS: { a: Atajo; t: string }[] = [
+  { a: "comision", t: "Comisión" },
+  { a: "paritaria", t: "Paritaria" },
+  { a: "secada", t: "Secada" },
+  { a: "flete", t: "Flete" },
+  { a: "contraflete", t: "Contraflete" },
+  { a: "otro", t: "Otro" },
+];
+const fechaCorta = (iso: string) => iso.split("-").reverse().join("/");
 const EFECTOS: { v: EfectoUI; t: string }[] = [
   { v: "cargo", t: "Te cobra" },
   { v: "credito", t: "Te paga (crédito)" },
@@ -162,7 +173,15 @@ export function App() {
                   const c = e.target.value;
                   const h = HUMEDAD_CAMARA[c];
                   const modo = tablaDe(c) ? "tabla_cac" : m.mermaModo === "tabla_cac" ? "formula" : m.mermaModo;
-                  setMerc({ cultivo: c, mermaModo: modo, ...(h ? { humedadFinal: h } : {}) });
+                  const pizAnterior = PIZARRA_ROSARIO.precios[m.cultivo];
+                  const pizNueva = PIZARRA_ROSARIO.precios[c];
+                  const usabaPizarra = pizAnterior !== undefined && m.refValor === String(pizAnterior);
+                  setMerc({
+                    cultivo: c,
+                    mermaModo: modo,
+                    ...(h ? { humedadFinal: h } : {}),
+                    ...(usabaPizarra ? { refValor: pizNueva !== undefined ? String(pizNueva) : "" } : {}),
+                  });
                 }}>
                   {["soja", "maíz", "trigo", "girasol", "sorgo", "cebada"].map((c) => <option key={c}>{c}</option>)}
                 </select>
@@ -175,7 +194,7 @@ export function App() {
               <Campo etiqueta="Fecha del tipo de cambio">
                 <input type="date" value={m.fecha} onChange={(e) => setMerc({ fecha: e.target.value })} />
               </Campo>
-              <Campo etiqueta="Pizarra de referencia (opcional)">
+              <Campo etiqueta="Pizarra de referencia (opcional)" ancho>
                 <div className="combo">
                   <Num valor={m.refValor} cambia={(v) => setMerc({ refValor: v })} />
                   <select value={m.refMoneda} onChange={(e) => setMerc({ refMoneda: e.target.value as Moneda })}>
@@ -188,6 +207,14 @@ export function App() {
                   </select>
                 </div>
               </Campo>
+              {PIZARRA_ROSARIO.precios[m.cultivo] !== undefined && (
+                <div className="campo">
+                  <span>&nbsp;</span>
+                  <button className="sec" onClick={() => setMerc({ refValor: String(PIZARRA_ROSARIO.precios[m.cultivo]), refMoneda: "ARS", refUnidad: "t" })}>
+                    Usar pizarra Rosario {fechaCorta(PIZARRA_ROSARIO.fecha)}: $ {fmt(PIZARRA_ROSARIO.precios[m.cultivo]!, 0)}
+                  </button>
+                </div>
+              )}
               <Campo etiqueta="Tasa anual para el plazo (%)"><Num valor={m.tasaAnual} cambia={(v) => setMerc({ tasaAnual: v })} /></Campo>
             </div>
             <div className="bloque">
@@ -227,7 +254,7 @@ export function App() {
                 <button className="peligro" onClick={() => setEstado((e) => ({ ...e, operadores: e.operadores.filter((o) => o.id !== op.id) }))}>Quitar</button>
               </div>
               <div className="grilla">
-                <Campo etiqueta="Precio">
+                <Campo etiqueta="Precio" ancho>
                   <div className="combo">
                     <Num valor={op.precio} cambia={(v) => setOp(op.id, { precio: v })} />
                     <select value={op.moneda} onChange={(e) => setOp(op.id, { moneda: e.target.value as Moneda })}>
@@ -252,11 +279,19 @@ export function App() {
                 <FilaGasto
                   key={g.id}
                   g={g}
+                  kmOperador={op.distanciaKm}
                   cambia={(p) => setGasto(op.id, g.id, p)}
                   quitar={() => setOp(op.id, { gastos: op.gastos.filter((x) => x.id !== g.id) })}
                 />
               ))}
-              <button className="sec" onClick={() => setOp(op.id, { gastos: [...op.gastos, gastoVacio()] })}>+ Agregar concepto</button>
+              <div className="atajos">
+                <span>Agregar:</span>
+                {ATAJOS.map((x) => (
+                  <button key={x.a} className="sec chico" onClick={() => setOp(op.id, { gastos: [...op.gastos, gastoAtajo(x.a, m.humedadFinal)] })}>
+                    + {x.t}
+                  </button>
+                ))}
+              </div>
             </section>
           ))}
           <button className="principal" onClick={() => setEstado((e) => ({ ...e, operadores: [...e.operadores, operadorVacio(e.operadores.length + 1)] }))}>
@@ -419,7 +454,11 @@ function Resultados({ comp, avisos, mon, kgEntregados }: { comp: ReturnType<type
   );
 }
 
-function FilaGasto({ g, cambia, quitar }: { g: GastoUI; cambia: (p: Partial<GastoUI>) => void; quitar: () => void }) {
+function FilaGasto({ g, kmOperador, cambia, quitar }: { g: GastoUI; kmOperador: string; cambia: (p: Partial<GastoUI>) => void; quitar: () => void }) {
+  const kmFlete = num(g.km) ?? num(kmOperador);
+  const ajuste = num(g.ajusteCatac) ?? 0;
+  const tarifa = g.clase === "flete_catac" && kmFlete !== undefined ? tarifaCatac(kmFlete, ajuste) : undefined;
+  const ajusteFijo = ["0", "-10", "-15"].includes(g.ajusteCatac);
   return (
     <div className={`gasto ${g.pendiente ? "pend" : ""}`}>
       <div className="grilla">
@@ -453,7 +492,7 @@ function FilaGasto({ g, cambia, quitar }: { g: GastoUI; cambia: (p: Partial<Gast
 
         {g.clase === "monto" && (
           <>
-            <Campo etiqueta="Importe">
+            <Campo etiqueta="Importe" ancho>
               <div className="combo">
                 <Num valor={g.valor} cambia={(v) => cambia({ valor: v })} />
                 <select value={g.moneda} onChange={(e) => cambia({ moneda: e.target.value as Moneda })}>
@@ -482,7 +521,7 @@ function FilaGasto({ g, cambia, quitar }: { g: GastoUI; cambia: (p: Partial<Gast
 
         {g.clase === "secada" && (
           <>
-            <Campo etiqueta="Tarifa por t y punto">
+            <Campo etiqueta="Tarifa por t y punto" ancho>
               <div className="combo">
                 <Num valor={g.valor} cambia={(v) => cambia({ valor: v })} />
                 <select value={g.moneda} onChange={(e) => cambia({ moneda: e.target.value as Moneda })}>
@@ -499,6 +538,38 @@ function FilaGasto({ g, cambia, quitar }: { g: GastoUI; cambia: (p: Partial<Gast
                 <option value="todos_al_superar">todos los puntos</option>
               </select>
             </Campo>
+          </>
+        )}
+
+        {g.clase === "flete_catac" && (
+          <>
+            <Campo etiqueta="Km">
+              <input inputMode="decimal" value={g.km} placeholder={kmOperador ? `${kmOperador} (del operador)` : ""} onChange={(e) => cambia({ km: e.target.value })} />
+            </Campo>
+            <Campo etiqueta="Tarifa">
+              <select value={ajusteFijo ? g.ajusteCatac : "otro"} onChange={(e) => cambia({ ajusteCatac: e.target.value === "otro" ? "-5" : e.target.value })}>
+                <option value="0">CATAC llena</option>
+                <option value="-10">CATAC −10 %</option>
+                <option value="-15">CATAC −15 %</option>
+                <option value="otro">Otro %</option>
+              </select>
+            </Campo>
+            {!ajusteFijo && (
+              <Campo etiqueta="Ajuste sobre CATAC (%)"><Num valor={g.ajusteCatac} cambia={(v) => cambia({ ajusteCatac: v })} /></Campo>
+            )}
+            <Campo etiqueta="Efecto">
+              <select value={g.efecto === "credito" ? "credito" : "cargo"} onChange={(e) => cambia({ efecto: e.target.value as EfectoUI })}>
+                <option value="cargo">Te cobra</option>
+                <option value="credito">Te paga (crédito)</option>
+              </select>
+            </Campo>
+            <p className="ayuda tarifa">
+              {tarifa !== undefined
+                ? `${etiquetaCatac(ajuste)}: $ ${fmt(tarifa)} por t (${CATAC_VIGENTE.nombre}).`
+                : kmFlete === undefined
+                  ? "Cargá los km acá o en la distancia del operador."
+                  : "Distancia fuera de la tabla CATAC (1 a 1.500 km)."}
+            </p>
           </>
         )}
 
@@ -526,9 +597,9 @@ function FilaGasto({ g, cambia, quitar }: { g: GastoUI; cambia: (p: Partial<Gast
   );
 }
 
-function Campo({ etiqueta, children }: { etiqueta: string; children: React.ReactNode }) {
+function Campo({ etiqueta, ancho, children }: { etiqueta: string; ancho?: boolean; children: React.ReactNode }) {
   return (
-    <label className="campo">
+    <label className={ancho ? "campo ancho" : "campo"}>
       <span>{etiqueta}</span>
       {children}
     </label>

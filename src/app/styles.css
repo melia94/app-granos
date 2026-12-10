@@ -94,3 +94,10 @@ tr.mejor td { background: var(--verde-claro); }
 .linea.pend .num { color: var(--ambar); font-weight: 600; }
 .linea.total { font-weight: 700; border-top: 1px solid var(--tinta); }
 .linea.base { color: var(--suave); }
+
+.atajos { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
+.atajos span { font-size: 13px; color: var(--suave); }
+button.chico { padding: 5px 10px; font-size: 13px; }
+.ayuda.tarifa { grid-column: 1 / -1; margin: 0; }
+.campo.ancho { grid-column: span 2; }
+@media (max-width: 420px) { .campo.ancho { grid-column: 1 / -1; } }

@@ -428,3 +428,13 @@ describe("tablas de soja y trigo", () => {
     expect(linea(r, "mh").kg).toBe(549);
   });
 });
+
+describe("tarifa CATAC", () => {
+  it("280 km: 47.178,13 × 1,14 = 53.783,07; menos 10 % = 48.404,76", async () => {
+    const { tarifaCatac } = await import("./index");
+    expect(tarifaCatac(280)).toBe(53783.07);
+    expect(tarifaCatac(280, -10)).toBe(48404.76);
+    expect(tarifaCatac(5)).toBe(9636.69); // 8.453,24 × 1,14
+    expect(tarifaCatac(1501)).toBeUndefined();
+  });
+});

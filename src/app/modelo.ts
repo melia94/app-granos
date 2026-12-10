@@ -2,14 +2,14 @@
  * Estado de la pantalla y su traducción a los tipos del motor.
  * Los campos numéricos se guardan como texto para aceptar "13,5" y campos vacíos.
  */
-import { TABLA_MERMA_MAIZ_CAC, TABLA_MERMA_SOJA, TABLA_MERMA_TRIGO } from "../engine";
+import { PIZARRA_ROSARIO, TABLA_MERMA_MAIZ_CAC, TABLA_MERMA_SOJA, TABLA_MERMA_TRIGO, tarifaCatac } from "../engine";
 
 /** Tablas oficiales de merma por secado disponibles, por cultivo. */
 export const TABLAS_MERMA = { soja: TABLA_MERMA_SOJA, "maíz": TABLA_MERMA_MAIZ_CAC, trigo: TABLA_MERMA_TRIGO } as const;
 export const tablaDe = (cultivo: string) => (TABLAS_MERMA as Record<string, (typeof TABLAS_MERMA)[keyof typeof TABLAS_MERMA]>)[cultivo];
 import type { BaseKg, BaseValor, Condicion, EtapaMerma, Mercaderia, Moneda, Regla, UnidadCargo, UnidadPeso } from "../engine";
 
-export type Clase = "porcentaje" | "monto" | "secada" | "merma";
+export type Clase = "porcentaje" | "monto" | "secada" | "merma" | "flete_catac";
 export type EfectoUI = "cargo" | "credito" | "bonificacion" | "rebaja";
 
 export interface GastoUI {
@@ -28,6 +28,9 @@ export interface GastoUI {
   modoSecada: "excedente" | "todos_al_superar";
   diasLibres: string;
   etapaMerma: Exclude<EtapaMerma, "humedad">;
+  /** Flete por km: distancia (vacío = la del operador) y ajuste sobre CATAC en % (−10 = CATAC menos 10 %). */
+  km: string;
+  ajusteCatac: string;
 }
 
 export interface OperadorUI {
@@ -97,7 +100,34 @@ export function gastoVacio(clase: Clase = "monto"): GastoUI {
     modoSecada: "excedente",
     diasLibres: "",
     etapaMerma: "otras",
+    km: "",
+    ajusteCatac: "0",
   };
+}
+
+export type Atajo = "comision" | "paritaria" | "secada" | "flete" | "contraflete" | "otro";
+
+/** Conceptos frecuentes con lo mínimo ya completo; el importe queda vacío (a confirmar) hasta que lo cargues. */
+export function gastoAtajo(a: Atajo, humedadBase: string): GastoUI {
+  const g = gastoVacio();
+  switch (a) {
+    case "comision":
+      return { ...g, concepto: "Comisión", clase: "porcentaje" };
+    case "paritaria":
+      return { ...g, concepto: "Paritaria", clase: "monto", moneda: "ARS", unidad: "por_t" };
+    case "secada":
+      return { ...g, concepto: "Secada", clase: "secada", humedadBase };
+    case "flete":
+      return { ...g, concepto: "Flete", clase: "flete_catac" };
+    case "contraflete":
+      return { ...g, concepto: "Contraflete", clase: "flete_catac" };
+    case "otro":
+      return g;
+  }
+}
+
+export function etiquetaCatac(ajuste: number): string {
+  return ajuste === 0 ? "CATAC llena" : `CATAC ${ajuste > 0 ? "+" : "−"}${String(Math.abs(ajuste)).replace(".", ",")} %`;
 }
 
 export function operadorVacio(n: number): OperadorUI {
@@ -115,7 +145,7 @@ export function operadorVacio(n: number): OperadorUI {
 }
 
 /** Traduce un gasto de la pantalla a una regla del motor. Valor vacío = pendiente, nunca cero. */
-export function aRegla(g: GastoUI): Regla {
+export function aRegla(g: GastoUI, kmOperador?: number): Regla {
   const valor = num(g.valor);
   const estado = g.pendiente || valor === undefined ? "pendiente" : "confirmado";
   const v = valor ?? 0;
@@ -137,6 +167,24 @@ export function aRegla(g: GastoUI): Regla {
         moneda: g.moneda,
         unidad: "por_t_punto",
         categoria: "acondicionamiento",
+      };
+    }
+    case "flete_catac": {
+      const km = num(g.km) ?? kmOperador;
+      const ajuste = num(g.ajusteCatac) ?? 0;
+      const tarifa = km !== undefined ? tarifaCatac(km, ajuste) : undefined;
+      const falta = km === undefined ? ", falta km" : tarifa === undefined ? ", fuera de la tabla" : `, ${km} km`;
+      return {
+        id: g.id,
+        concepto: `${g.concepto.trim() || "Flete"} (${etiquetaCatac(ajuste)}${falta})`,
+        estado: g.pendiente || tarifa === undefined ? "pendiente" : "confirmado",
+        tipo: "monto",
+        efecto: g.efecto === "credito" ? "credito" : "cargo",
+        valor: tarifa ?? 0,
+        moneda: "ARS",
+        unidad: "por_t",
+        sobreKg: "entregado",
+        categoria: "logistica",
       };
     }
     case "monto":
@@ -214,7 +262,7 @@ export function aCondicion(op: OperadorUI, comun: Regla | null): Condicion | { f
     distanciaKm: num(op.distanciaKm),
     diasAlmacenaje: num(op.diasAlmacenaje),
     diasCobro: num(op.diasCobro),
-    reglas: [...(comun ? [comun] : []), ...op.gastos.map(aRegla)],
+    reglas: [...(comun ? [comun] : []), ...op.gastos.map((g) => aRegla(g, num(op.distanciaKm)))],
   };
 }
 
@@ -229,14 +277,14 @@ export function ejemplo(): Estado {
       kgRecepcionNeto: "",
       humedadDestino: "14,5",
       camiones: "1",
-      tc: "1000",
+      tc: "1645",
       fecha: new Date().toISOString().slice(0, 10),
       mermaModo: "tabla_cac",
       humedadFinal: "13,5",
       manipuleo: "0,25",
       mermaPct: "",
       tasaAnual: "40",
-      refValor: "212000",
+      refValor: String(PIZARRA_ROSARIO.precios.soja),
       refMoneda: "ARS",
       refUnidad: "t",
     },
@@ -244,8 +292,8 @@ export function ejemplo(): Estado {
       {
         id: nuevoId("op"),
         nombre: "Acopio local (ejemplo)",
-        precio: "200",
-        moneda: "USD",
+        precio: "560000",
+        moneda: "ARS",
         unidad: "t",
         distanciaKm: "15",
         diasAlmacenaje: "",
@@ -254,14 +302,14 @@ export function ejemplo(): Estado {
           g({ concepto: "Comisión acopio", clase: "porcentaje", valor: "1,5" }),
           g({ concepto: "Paritaria", clase: "monto", valor: "1200", moneda: "ARS", unidad: "por_t" }),
           g({ concepto: "Secada", clase: "secada", valor: "2", humedadBase: "13,5", puntosLibres: "0" }),
-          g({ concepto: "Flete corto", clase: "monto", valor: "9000", moneda: "ARS", unidad: "por_t", sobreKg: "entregado" }),
+          g({ concepto: "Flete", clase: "flete_catac", ajusteCatac: "-10" }),
         ],
       },
       {
         id: nuevoId("op"),
         nombre: "Exportador vía corredor (ejemplo)",
-        precio: "205",
-        moneda: "USD",
+        precio: "572000",
+        moneda: "ARS",
         unidad: "t",
         distanciaKm: "280",
         diasAlmacenaje: "",
@@ -269,15 +317,15 @@ export function ejemplo(): Estado {
         gastos: [
           g({ concepto: "Comisión corredor", clase: "porcentaje", valor: "1" }),
           g({ concepto: "Secada", clase: "secada", valor: "2,5", humedadBase: "13,5", puntosLibres: "0" }),
-          g({ concepto: "Flete largo", clase: "monto", valor: "38000", moneda: "ARS", unidad: "por_t", sobreKg: "entregado" }),
+          g({ concepto: "Flete", clase: "flete_catac", ajusteCatac: "-15" }),
           g({ concepto: "Merma volátil", clase: "merma", valor: "0,1", etapaMerma: "volatil" }),
         ],
       },
       {
         id: nuevoId("op"),
         nombre: "Cooperativa (ejemplo)",
-        precio: "201",
-        moneda: "USD",
+        precio: "563000",
+        moneda: "ARS",
         unidad: "t",
         distanciaKm: "40",
         diasAlmacenaje: "",
@@ -285,7 +333,7 @@ export function ejemplo(): Estado {
         gastos: [
           g({ concepto: "Comisión", clase: "porcentaje", valor: "1" }),
           g({ concepto: "Secada (1 punto libre)", clase: "secada", valor: "2", humedadBase: "13,5", puntosLibres: "1" }),
-          g({ concepto: "Flete", clase: "monto", valor: "14000", moneda: "ARS", unidad: "por_t", sobreKg: "entregado" }),
+          g({ concepto: "Flete", clase: "flete_catac", ajusteCatac: "0" }),
           g({ concepto: "Gastos administrativos", clase: "monto", valor: "", unidad: "fijo_operacion", pendiente: true }),
         ],
       },
