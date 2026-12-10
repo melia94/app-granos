@@ -134,7 +134,7 @@ export function gastoVacio(clase: Clase = "monto"): GastoUI {
   };
 }
 
-export type Atajo = "comision" | "paritaria" | "secada" | "flete_corto" | "flete" | "contraflete" | "otro";
+export type Atajo = "comision" | "paritaria" | "secada" | "flete_corto" | "flete" | "contraflete" | "por_camion" | "sellado" | "otro";
 
 /** Conceptos frecuentes con lo mínimo ya completo; el importe queda vacío (a confirmar) hasta que lo cargues. */
 export function gastoAtajo(a: Atajo, humedadBase: string): GastoUI {
@@ -152,6 +152,10 @@ export function gastoAtajo(a: Atajo, humedadBase: string): GastoUI {
       return { ...g, concepto: "Flete", clase: "flete_catac" };
     case "contraflete":
       return { ...g, concepto: "Contraflete", clase: "flete_catac" };
+    case "por_camion":
+      return { ...g, concepto: "Análisis por camión", clase: "monto", moneda: "ARS", unidad: "por_camion" };
+    case "sellado":
+      return { ...g, concepto: "Sellado", clase: "porcentaje", sobreValor: "valor_bruto" };
     case "otro":
       return g;
   }
@@ -329,7 +333,7 @@ export function aMercaderia(m: MercaderiaUI): { mercaderia: Mercaderia } | { fal
       kgRecepcionNeto: num(m.kgRecepcionNeto),
       contratos: num(m.contratos) ?? 1,
       humedadDestino: num(m.humedadDestino),
-      camiones: num(m.camiones),
+      camiones: num(m.camiones) ?? camionesEstimados(num(m.kgEntregados)),
       tipoCambio: { arsPorUsd: tc!, fecha: m.fecha },
       tasaAnual: num(m.tasaAnual),
       precioReferencia: num(m.refValor) ? { valor: num(m.refValor)!, moneda: m.refMoneda, unidad: m.refUnidad } : undefined,
@@ -470,15 +474,15 @@ const EFECTO_CORTO: Record<string, string> = { credito: " · te paga", bonificac
 /** Resumen de una línea para el concepto cerrado, por ejemplo "1,5 % sobre valor bruto" o "CATAC −10 % · 15 km". */
 export function resumenGasto(g: GastoUI, kmOperador?: number): string {
   const v = num(g.valor);
-  const val = (pre: string, suf: string) => (v === undefined ? "importe sin cargar" : `${pre}${fmtAR(v)}${suf}`);
+  const val = (pre: string, suf: string, falta = "importe sin cargar") => (v === undefined ? falta : `${pre}${fmtAR(v)}${suf}`);
   const efecto = EFECTO_CORTO[g.efecto] ?? "";
   switch (g.clase) {
     case "porcentaje":
-      return `${val("", " %")} sobre ${g.sobreValor === "valor_bruto" ? "valor bruto" : "valor ajustado"}${efecto}`;
+      return `${val("", " %", "porcentaje sin cargar")} sobre ${g.sobreValor === "valor_bruto" ? "valor bruto" : "valor ajustado"}${efecto}`;
     case "monto":
       return `${val(`${sim(g.moneda)} `, UNIDAD_CORTA[g.unidad])}${efecto}`;
     case "merma":
-      return `${val("", " %")} (${g.etapaMerma === "volatil" ? "volátil" : g.etapaMerma === "limpieza" ? "limpieza" : "manipuleo u otra"})`;
+      return `${val("", " %", "porcentaje sin cargar")} (${g.etapaMerma === "volatil" ? "volátil" : g.etapaMerma === "limpieza" ? "limpieza" : "manipuleo u otra"})`;
     case "secada": {
       const hb = num(g.humedadBase);
       const pl = num(g.puntosLibres);
@@ -504,6 +508,20 @@ export function resumenGasto(g: GastoUI, kmOperador?: number): string {
   }
 }
 
+/** Capacidad supuesta de un camión para estimar la cantidad cuando no se informa. */
+export const TONELADAS_POR_CAMION = 30;
+
+/** Supuesto de simulación: un camión cada 30 t entregadas (redondeado hacia arriba). */
+export function camionesEstimados(kgEntregados: number | undefined): number | undefined {
+  if (kgEntregados === undefined || kgEntregados <= 0) return undefined;
+  return Math.ceil(kgEntregados / (TONELADAS_POR_CAMION * 1000));
+}
+
+/** ¿Algún operador tiene un concepto activo que se cobra por camión? */
+export function usaCamiones(e: Estado): boolean {
+  return e.operadores.some((o) => o.gastos.some((g) => g.clase === "monto" && g.unidad === "por_camion" && !g.noAplica));
+}
+
 /** ¿Algún operador tiene un concepto activo que se cobra por contrato? */
 export function usaContratos(e: Estado): boolean {
   return e.operadores.some((o) => o.gastos.some((g) => g.clase === "monto" && g.unidad === "por_contrato" && !g.noAplica));
@@ -526,6 +544,14 @@ export function supuestosDeSimulacion(e: Estado): Supuesto[] {
       rotulo: "Kilos recibidos",
       valor: `Iguales a los entregados${entregados !== undefined ? ` (${fmtAR(entregados)} kg)` : ""}`,
       detalle: "No se informaron kilos recibidos en destino. Cargalos si querés simular una diferencia de balanza.",
+    });
+  }
+  if (usaCamiones(e) && num(m.camiones) === undefined) {
+    const n = camionesEstimados(entregados);
+    out.push({
+      rotulo: "Camiones",
+      valor: n !== undefined ? `${n} ${n === 1 ? "camión" : "camiones"} (1 cada ${TONELADAS_POR_CAMION} t)` : "Sin estimar",
+      detalle: "Hay gastos por camión. Cargá la cantidad real de camiones en la mercadería si es distinta.",
     });
   }
   if (usaContratos(e) && num(m.contratos) === undefined) {

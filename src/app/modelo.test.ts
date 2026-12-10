@@ -1,7 +1,7 @@
 /** Pruebas de la traducción de la pantalla al motor. */
 import { describe, expect, it } from "vitest";
 import { calcular } from "../engine";
-import { aCondicion, aMercaderia, aRegla, ejemplo, faltanteDe, gastoAtajo, gastoVacio, num, reglaMermaComun, resumenGasto, supuestosDeSimulacion, usaContratos } from "./modelo";
+import { aCondicion, aMercaderia, aRegla, camionesEstimados, ejemplo, faltanteDe, gastoAtajo, gastoVacio, num, reglaMermaComun, resumenGasto, supuestosDeSimulacion, usaCamiones, usaContratos } from "./modelo";
 import type { GastoUI } from "./modelo";
 
 describe("números con formato argentino", () => {
@@ -194,5 +194,74 @@ describe("supuestos de simulación: visibles, sin volver provisorio el resultado
     const r = calcular(m.mercaderia, { id: "a", nombre: "A", precio: { valor: 200, moneda: "USD", unidad: "t" }, diasCobro: 0, reglas: [aRegla(e.operadores[0]!.gastos.at(-1)!)] });
     expect(r.lineas[0]?.importe).toBe(50);
     expect(r.completo).toBe(true);
+  });
+});
+
+describe("gastos por camión, por contrato y sellado", () => {
+  const merc = { cultivo: "soja", kgEntregados: 45000, camiones: 2, tipoCambio: { arsPorUsd: 1000, fecha: "2026-12-10" } };
+  const cond = (reglas: ReturnType<typeof aRegla>[]) => ({ id: "a", nombre: "A", precio: { valor: 200, moneda: "USD" as const, unidad: "t" as const }, diasCobro: 0, reglas });
+
+  it.each([
+    [30000, 1],
+    [30001, 2],
+    [45000, 2],
+    [90000, 3],
+  ])("camiones estimados: %d kg → %d (1 cada 30 t)", (kg, n) => {
+    expect(camionesEstimados(kg)).toBe(n);
+  });
+
+  it("análisis por camión en pesos se reparte por tonelada: 2 × $ 30.000 = USD 60 → USD 1,33/t sobre 45 t", () => {
+    const g = { ...gastoAtajo("por_camion", "13,5"), valor: "30.000" };
+    const r = calcular(merc, cond([aRegla(g)]));
+    expect(r.lineas[0]?.importe).toBe(60);
+    expect(r.USD.netoPorTonEntregada).toBe(Math.round(((9000 - 60) / 45) * 100) / 100);
+  });
+
+  it("sellado como % del valor bruto: 1 % de USD 9.000 = USD 90", () => {
+    const g = { ...gastoAtajo("sellado", "13,5"), valor: "1" };
+    expect(calcular(merc, cond([aRegla(g)])).lineas[0]?.importe).toBe(90);
+  });
+
+  it("sellado fijo por contrato en dólares: 2 contratos × USD 25 = USD 50", () => {
+    const g = { ...gastoAtajo("otro", "13,5"), concepto: "Sellado", valor: "25", moneda: "USD" as const, unidad: "por_contrato" as const };
+    expect(calcular({ ...merc, contratos: 2 }, cond([aRegla(g)])).lineas[0]?.importe).toBe(50);
+  });
+
+  it("los atajos nuevos quedan a confirmar hasta que se cargue el valor", () => {
+    expect(aRegla(gastoAtajo("por_camion", "13,5")).estado).toBe("pendiente");
+    expect(aRegla(gastoAtajo("sellado", "13,5")).estado).toBe("pendiente");
+  });
+
+  it("camiones vacíos con un gasto por camión: estimación visible como supuesto y resultado completo", () => {
+    const e = ejemplo();
+    e.mercaderia.camiones = "";
+    e.mercaderia.kgEntregados = "45000";
+    e.operadores[0]!.gastos.push({ ...gastoAtajo("por_camion", "13,5"), valor: "30000" });
+    expect(usaCamiones(e)).toBe(true);
+    expect(supuestosDeSimulacion(e).find((s) => s.rotulo === "Camiones")?.valor).toBe("2 camiones (1 cada 30 t)");
+    const m = aMercaderia(e.mercaderia);
+    expect("faltan" in m ? null : m.mercaderia.camiones).toBe(2);
+  });
+
+  it("camiones informados: no hay supuesto y se usa el valor cargado", () => {
+    const e = ejemplo();
+    e.mercaderia.camiones = "3";
+    e.operadores[0]!.gastos.push({ ...gastoAtajo("por_camion", "13,5"), valor: "30000" });
+    expect(supuestosDeSimulacion(e).map((s) => s.rotulo)).not.toContain("Camiones");
+    const m = aMercaderia(e.mercaderia);
+    expect("faltan" in m ? null : m.mercaderia.camiones).toBe(3);
+  });
+
+  it("sin gastos por camión no aparece el supuesto", () => {
+    const e = ejemplo();
+    e.mercaderia.camiones = "";
+    expect(usaCamiones(e)).toBe(false);
+    expect(supuestosDeSimulacion(e).map((s) => s.rotulo)).not.toContain("Camiones");
+  });
+});
+
+describe("resumen de un porcentaje vacío", () => {
+  it("dice 'porcentaje sin cargar', no 'importe'", () => {
+    expect(resumenGasto(gastoAtajo("sellado", "13,5"))).toBe("porcentaje sin cargar sobre valor bruto");
   });
 });

@@ -84,6 +84,8 @@ const ATAJOS: { a: Atajo; t: string }[] = [
   { a: "flete_corto", t: "Flete corto" },
   { a: "flete", t: "Flete" },
   { a: "contraflete", t: "Contraflete" },
+  { a: "por_camion", t: "Análisis por camión" },
+  { a: "sellado", t: "Sellado" },
   { a: "otro", t: "Otro" },
 ];
 const fechaCorta = (iso: string) => iso.split("-").reverse().join("/");
@@ -215,7 +217,7 @@ export function App() {
                 <Campo etiqueta="Contratos"><Num valor={m.contratos} placeholder="1" cambia={(v) => setMerc({ contratos: v })} /></Campo>
               )}
               <Campo etiqueta="Humedad (%)"><Num valor={m.humedadDestino} cambia={(v) => setMerc({ humedadDestino: v })} /></Campo>
-              <Campo etiqueta="Camiones"><Num valor={m.camiones} cambia={(v) => setMerc({ camiones: v })} /></Campo>
+              <Campo etiqueta="Camiones"><Num valor={m.camiones} placeholder="1 cada 30 t" cambia={(v) => setMerc({ camiones: v })} /></Campo>
               <Campo etiqueta="Tipo de cambio ($ por USD)"><Num valor={m.tc} cambia={(v) => setMerc({ tc: v })} /></Campo>
               <Campo etiqueta="Fecha del tipo de cambio">
                 <input type="date" value={m.fecha} onChange={(e) => setMerc({ fecha: e.target.value })} />
