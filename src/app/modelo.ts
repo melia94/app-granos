@@ -53,6 +53,8 @@ export interface MercaderiaUI {
   cultivo: string;
   kgEntregados: string;
   kgRecepcionNeto: string;
+  /** Cantidad de contratos; vacío = 1 (supuesto de simulación). Solo se pide si un concepto se cobra por contrato. */
+  contratos: string;
   humedadDestino: string;
   camiones: string;
   tc: string;
@@ -325,6 +327,7 @@ export function aMercaderia(m: MercaderiaUI): { mercaderia: Mercaderia } | { fal
       cultivo: m.cultivo,
       kgEntregados: kg!,
       kgRecepcionNeto: num(m.kgRecepcionNeto),
+      contratos: num(m.contratos) ?? 1,
       humedadDestino: num(m.humedadDestino),
       camiones: num(m.camiones),
       tipoCambio: { arsPorUsd: tc!, fecha: m.fecha },
@@ -357,6 +360,7 @@ export function ejemplo(): Estado {
       cultivo: "soja",
       kgEntregados: "30000",
       kgRecepcionNeto: "",
+      contratos: "",
       humedadDestino: "14,5",
       camiones: "1",
       tc: "1645",
@@ -434,7 +438,7 @@ export function estadoVacio(): Estado {
 
 /** Completa con valores por defecto un estado guardado con una versión anterior de la pantalla. */
 export function normalizar(e: Estado): Estado {
-  const porDefecto: MercaderiaUI = { ...ejemplo().mercaderia, tasaAnual: "", refValor: "" };
+  const porDefecto: MercaderiaUI = { ...ejemplo().mercaderia, tasaAnual: "", refValor: "", contratos: "" };
   return {
     monedaVista: e.monedaVista ?? "USD",
     mercaderia: { ...porDefecto, ...e.mercaderia, cultivo: CULTIVOS.includes(e.mercaderia?.cultivo) ? e.mercaderia.cultivo : "soja" },
@@ -498,4 +502,38 @@ export function resumenGasto(g: GastoUI, kmOperador?: number): string {
       ].join(" · ") + credito;
     }
   }
+}
+
+/** ¿Algún operador tiene un concepto activo que se cobra por contrato? */
+export function usaContratos(e: Estado): boolean {
+  return e.operadores.some((o) => o.gastos.some((g) => g.clase === "monto" && g.unidad === "por_contrato" && !g.noAplica));
+}
+
+/** Supuesto de simulación: razonable y visible. A diferencia de un dato comercial desconocido, no vuelve provisorio el resultado. */
+export interface Supuesto {
+  rotulo: string;
+  valor: string;
+  detalle: string;
+}
+
+/** Supuestos de simulación vigentes según lo cargado. */
+export function supuestosDeSimulacion(e: Estado): Supuesto[] {
+  const out: Supuesto[] = [];
+  const m = e.mercaderia;
+  const entregados = num(m.kgEntregados);
+  if (num(m.kgRecepcionNeto) === undefined) {
+    out.push({
+      rotulo: "Kilos recibidos",
+      valor: `Iguales a los entregados${entregados !== undefined ? ` (${fmtAR(entregados)} kg)` : ""}`,
+      detalle: "No se informaron kilos recibidos en destino. Cargalos si querés simular una diferencia de balanza.",
+    });
+  }
+  if (usaContratos(e) && num(m.contratos) === undefined) {
+    out.push({
+      rotulo: "Contratos",
+      valor: "1 contrato",
+      detalle: "Hay conceptos que se cobran por contrato. Cambiá la cantidad en la mercadería si son más.",
+    });
+  }
+  return out;
 }

@@ -15,6 +15,8 @@ export interface DatoReferencia {
   valor: string;
   detalle: string;
   manual?: boolean;
+  /** Supuesto de simulación (no vuelve provisorio el resultado). */
+  supuesto?: boolean;
 }
 
 interface Props {
@@ -156,12 +158,16 @@ export function Tablero({ comp, mercaderia, condiciones, ordenIds, mon, humedad,
       </p>
 
       <div className="referencias">
-        <h3>Datos de referencia usados</h3>
+        <h3>Datos de referencia y supuestos</h3>
         <ul>
           {referencias.map((d) => (
             <li key={d.rotulo}>
               <span className="rot">{d.rotulo}</span>
-              <span className="val">{d.valor}{d.manual && <span className="etiqueta gris">Cargado a mano</span>}</span>
+              <span className="val">
+                {d.valor}
+                {d.manual && <span className="etiqueta gris">Cargado a mano</span>}
+                {d.supuesto && <span className="etiqueta gris">Supuesto</span>}
+              </span>
               <small>{d.detalle}</small>
             </li>
           ))}

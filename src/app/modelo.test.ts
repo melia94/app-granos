@@ -1,7 +1,7 @@
 /** Pruebas de la traducción de la pantalla al motor. */
 import { describe, expect, it } from "vitest";
 import { calcular } from "../engine";
-import { aCondicion, aMercaderia, aRegla, ejemplo, faltanteDe, gastoAtajo, gastoVacio, num, reglaMermaComun, resumenGasto } from "./modelo";
+import { aCondicion, aMercaderia, aRegla, ejemplo, faltanteDe, gastoAtajo, gastoVacio, num, reglaMermaComun, resumenGasto, supuestosDeSimulacion, usaContratos } from "./modelo";
 import type { GastoUI } from "./modelo";
 
 describe("números con formato argentino", () => {
@@ -127,5 +127,72 @@ describe("resumen de conceptos cerrados", () => {
     [g({ clase: "monto", valor: "" }), "importe sin cargar"],
   ])("%#", (gasto, esperado) => {
     expect(resumenGasto(gasto)).toBe(esperado);
+  });
+});
+
+describe("supuestos de simulación: visibles, sin volver provisorio el resultado", () => {
+  const conPorContrato = () => {
+    const e = ejemplo();
+    e.operadores[0]!.gastos.push({ ...gastoVacio(), concepto: "Gasto de contrato", clase: "monto", valor: "50", moneda: "USD", unidad: "por_contrato" });
+    return e;
+  };
+
+  it("kilos recibidos vacíos: se usan los entregados, figura como supuesto y el resultado sigue completo", () => {
+    const e = ejemplo();
+    e.mercaderia.kgRecepcionNeto = "";
+    const sup = supuestosDeSimulacion(e);
+    expect(sup.map((s) => s.rotulo)).toContain("Kilos recibidos");
+    expect(sup.find((s) => s.rotulo === "Kilos recibidos")?.valor).toBe("Iguales a los entregados (30.000 kg)");
+    const m = aMercaderia(e.mercaderia);
+    if ("faltan" in m) throw new Error("incompleto");
+    const r = calcular(m.mercaderia, { id: "a", nombre: "A", precio: { valor: 200, moneda: "USD", unidad: "t" }, diasCobro: 0, reglas: [] });
+    expect(r.kg.recepcion_neto).toBe(30000);
+    expect(r.completo).toBe(true);
+  });
+
+  it("kilos recibidos informados: no hay supuesto", () => {
+    const e = ejemplo();
+    e.mercaderia.kgRecepcionNeto = "29.800";
+    expect(supuestosDeSimulacion(e).map((s) => s.rotulo)).not.toContain("Kilos recibidos");
+  });
+
+  it("sin conceptos por contrato no se pide la cantidad de contratos", () => {
+    expect(usaContratos(ejemplo())).toBe(false);
+    expect(supuestosDeSimulacion(ejemplo()).map((s) => s.rotulo)).not.toContain("Contratos");
+  });
+
+  it("con un concepto por contrato se pide la cantidad; vacía = 1 contrato como supuesto visible", () => {
+    const e = conPorContrato();
+    expect(usaContratos(e)).toBe(true);
+    expect(supuestosDeSimulacion(e).find((s) => s.rotulo === "Contratos")?.valor).toBe("1 contrato");
+    const m = aMercaderia(e.mercaderia);
+    expect("faltan" in m ? null : m.mercaderia.contratos).toBe(1);
+  });
+
+  it("un concepto por contrato que no aplica no pide contratos", () => {
+    const e = conPorContrato();
+    e.operadores[0]!.gastos.at(-1)!.noAplica = true;
+    expect(usaContratos(e)).toBe(false);
+  });
+
+  it("3 contratos: USD 50 × 3 = USD 150, y ya no figura como supuesto", () => {
+    const e = conPorContrato();
+    e.mercaderia.contratos = "3";
+    expect(supuestosDeSimulacion(e).map((s) => s.rotulo)).not.toContain("Contratos");
+    const m = aMercaderia(e.mercaderia);
+    if ("faltan" in m) throw new Error("incompleto");
+    const g = e.operadores[0]!.gastos.at(-1)!;
+    const r = calcular(m.mercaderia, { id: "a", nombre: "A", precio: { valor: 200, moneda: "USD", unidad: "t" }, diasCobro: 0, reglas: [aRegla(g)] });
+    expect(r.lineas[0]?.importe).toBe(150);
+    expect(r.completo).toBe(true);
+  });
+
+  it("contratos vacíos: USD 50 × 1 = USD 50, resultado completo (no es un dato pendiente)", () => {
+    const e = conPorContrato();
+    const m = aMercaderia(e.mercaderia);
+    if ("faltan" in m) throw new Error("incompleto");
+    const r = calcular(m.mercaderia, { id: "a", nombre: "A", precio: { valor: 200, moneda: "USD", unidad: "t" }, diasCobro: 0, reglas: [aRegla(e.operadores[0]!.gastos.at(-1)!)] });
+    expect(r.lineas[0]?.importe).toBe(50);
+    expect(r.completo).toBe(true);
   });
 });

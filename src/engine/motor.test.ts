@@ -502,3 +502,13 @@ describe("no aplica y motivo de pendiente", () => {
     expect(r.completo).toBe(true);
   });
 });
+
+describe("contratos", () => {
+  const regla: Regla = { id: "c", concepto: "Gasto por contrato", estado: "confirmado", tipo: "monto", efecto: "cargo", valor: 50, moneda: "USD", unidad: "por_contrato" };
+  it("sin contratos informados el motor toma 1", () => {
+    expect(linea(calcular(merc(), cond([regla])), "c").importe).toBe(50);
+  });
+  it("2 contratos: 2 × 50 = 100", () => {
+    expect(linea(calcular(merc({ contratos: 2 }), cond([regla])), "c").importe).toBe(100);
+  });
+});

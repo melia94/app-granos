@@ -19,6 +19,8 @@ import {
   num,
   operadorVacio,
   resumenGasto,
+  supuestosDeSimulacion,
+  usaContratos,
   reglaMermaComun,
   tablaDe,
 } from "./modelo";
@@ -208,7 +210,10 @@ export function App() {
                 </select>
               </Campo>
               <Campo etiqueta="Kilos entregados"><Num valor={m.kgEntregados} cambia={(v) => setMerc({ kgEntregados: v })} /></Campo>
-              <Campo etiqueta="Kilos recibidos (opcional)"><Num valor={m.kgRecepcionNeto} cambia={(v) => setMerc({ kgRecepcionNeto: v })} /></Campo>
+              <Campo etiqueta="Kilos recibidos (opcional)"><Num valor={m.kgRecepcionNeto} placeholder="iguales a los entregados" cambia={(v) => setMerc({ kgRecepcionNeto: v })} /></Campo>
+              {usaContratos(estado) && (
+                <Campo etiqueta="Contratos"><Num valor={m.contratos} placeholder="1" cambia={(v) => setMerc({ contratos: v })} /></Campo>
+              )}
               <Campo etiqueta="Humedad (%)"><Num valor={m.humedadDestino} cambia={(v) => setMerc({ humedadDestino: v })} /></Campo>
               <Campo etiqueta="Camiones"><Num valor={m.camiones} cambia={(v) => setMerc({ camiones: v })} /></Campo>
               <Campo etiqueta="Tipo de cambio ($ por USD)"><Num valor={m.tc} cambia={(v) => setMerc({ tc: v })} /></Campo>
@@ -772,6 +777,7 @@ function datosDeReferencia(e: Estado): DatoReferencia[] {
           : "Cargada por vos.",
     manual: !(m.mermaModo === "tabla_cac" && tabla),
   });
+  for (const s of supuestosDeSimulacion(e)) out.push({ ...s, supuesto: true });
   const tasa = num(m.tasaAnual);
   out.push({
     rotulo: "Tasa para el plazo",
